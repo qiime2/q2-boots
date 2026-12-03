@@ -117,6 +117,7 @@ _replacement_description = (
 _random_seed_description = (
     'Seed used in random number generation. Pass the same seed to get the '
     'same results. Defaults to None for random results.')
+_resampled_tables_description = 'The `n` resampled tables.'
 _pc_dimensions_description = (
     'Number of principal coordinate dimensions to present in the 2D '
     'scatterplot.')
@@ -146,7 +147,7 @@ plugin.methods.register_function(
         'sampling_depth': _sampling_depth_description,
         'iteration': _n_description,
         'replacement': _replacement_description,
-        'random_seed': _random_seed_description,
+        'random_seed': 'Seed used in random number generation.',
     },
     output_descriptions={
         'resampled_tables': 'One feature table per resampling iteration.',
@@ -173,14 +174,14 @@ plugin.pipelines.register_function(
         'random_seed': _random_seed_description,
     },
     output_descriptions={
-        'resampled_tables': 'The `n` tables indexed by resampling iteration.',
+        'resampled_tables': _resampled_tables_description,
     },
-    name='Resample a feature table.',
+    name='Resample feature table, returning a bundle of `n` feature tables.',
     description=('Resample `table` to `sampling_depth` total observations '
                  'with replacement (i.e., bootstrapping) '
                  'or without replacement (i.e., rarefaction) '
-                 '`n` times. The output contains one feature table per '
-                 'iteration.'),
+                 '`n` times, to generate `n` resampled '
+                 'feature tables.'),
     examples={
         'Generate 10 bootstrapped tables.': _resample_bootstrap_example,
         'Generate 10 rarefied tables.': _resample_rarefaction_example
@@ -208,7 +209,7 @@ plugin.methods.register_function(
         'average_alpha_diversity': SampleData[AlphaDiversity]
     },
     input_descriptions={
-        'data': 'Alpha diversity vectors indexed by resampling iteration.',
+        'data': 'Alpha diversity vectors to be averaged.'
     },
     output_descriptions={
         'average_alpha_diversity': _average_alpha_diversity_description
@@ -216,8 +217,8 @@ plugin.methods.register_function(
     },
     parameter_descriptions=_alpha_average_parameter_descriptions,
     name='Average alpha diversity vectors.',
-    description=('Compute the per-sample average alpha diversity across '
-                 'resampling iterations.')
+    description=('Compute the per-sample average across a bundle of alpha '
+                 'diversity vectors computed from the same samples.')
 )
 
 _alpha_metric = Str % Choices(
@@ -238,14 +239,18 @@ plugin.methods.register_function(
         'phylogeny': _phylogeny_description,
     },
     parameter_descriptions={
-        'metric': 'The alpha diversity metric to compute.',
+        'metric': 'The alpha diversity metric to be computed.',
     },
     output_descriptions={
-        'alpha_diversities': 'One alpha diversity vector per iteration.',
+        'alpha_diversities': ('One alpha diversity vector per iteration, each '
+                              'containing per-sample alpha diversity scores '
+                              'for the same samples.'),
     },
     name='Compute alpha diversity for resampled feature tables.',
-    description=('Compute the selected alpha diversity metric independently '
-                 'for each resampling iteration.'),
+    description=('Given resampled feature tables as input, this action '
+                 'computes the specified alpha diversity metric on each '
+                 'table. The resulting vectors can be used, for example, '
+                 'to explore the variance across iterations of resampling.'),
 )
 
 plugin.pipelines.register_function(
@@ -264,11 +269,11 @@ plugin.pipelines.register_function(
     },
     outputs={'average_alpha_diversity': SampleData[AlphaDiversity]},
     input_descriptions={
-        'table': 'A feature table or a bundle of resampled feature tables.',
+        'table': 'The input feature table or bundle of resampled tables.',
         'phylogeny': _phylogeny_description,
     },
     parameter_descriptions={
-        'metric': 'The alpha diversity metric to compute.',
+        'metric': 'The alpha diversity metric to be computed.',
         'sampling_depth': _sampling_depth_description,
         'n': _n_description,
         'replacement': _replacement_description,
@@ -281,11 +286,16 @@ plugin.pipelines.register_function(
         'average_alpha_diversity': _average_alpha_diversity_description,
     },
     name='Perform resampled alpha diversity, returning average result vector.',
-    description=('Compute and average per-sample alpha diversity across '
-                 'resampling iterations. For a single input feature table, '
-                 'provide `sampling_depth`, `n`, and `replacement` to '
-                 'generate the resampled tables. A resampled input supplies '
-                 'the iterations directly.'),
+    description=('Given a single feature table as input, this action '
+                 'resamples the feature table `n` times to a total frequency '
+                 'of `sampling_depth` per sample. This requires '
+                 '`sampling_depth`, `n`, and `replacement`. A bundle of '
+                 'resampled feature tables supplies the iterations directly. '
+                 'The action computes the specified alpha diversity metric '
+                 'on each table. The resulting vectors are then averaged '
+                 'using the method specified by `average_method`, and the '
+                 'resulting average per-sample alpha diversities are '
+                 'returned.'),
     examples={
         'Bootstrapped observed features.': _alpha_bootstrap_example,
         'Rarefaction-based observed features.': _alpha_rarefaction_example
@@ -310,14 +320,15 @@ plugin.methods.register_function(
     parameters=_beta_average_parameters,
     outputs={'average_distance_matrix': DistanceMatrix},
     input_descriptions={
-        'data': 'Distance matrices indexed by resampling iteration.',
+        'data': 'Distance matrices to be averaged.'
     },
     output_descriptions={
         'average_distance_matrix': 'The average distance matrix.',
     },
     parameter_descriptions=_beta_average_parameter_descriptions,
     name='Average beta diversity distance matrices.',
-    description='Compute the average distance matrix across iterations.'
+    description=('Compute the average distance matrix across a bundle of '
+                 'distance matrices.')
 )
 
 _beta_metric = Str % Choices(
@@ -334,18 +345,18 @@ _beta_metric_parameters = {
 }
 
 _beta_metric_parameter_descriptions = {
-    'metric': 'The beta diversity metric to compute.',
-    'bypass_tips': ('Ignore tips of the tree in phylogenetic diversity '
+    'metric': 'The beta diversity metric to be computed.',
+    'pseudocount': ('A pseudocount to handle zeros for compositional '
+                    'metrics.  This is ignored for other metrics.'),
+    'bypass_tips': ('Ignore tips of tree in phylogenetic diversity '
                     'calculations, trading specificity for reduced compute '
                     'time. This has the effect of collapsing the phylogeny, '
                     'and is analogous (in concept) to moving from 99% to 97% '
                     'OTUs.'),
-    'pseudocount': ('A pseudocount to handle zeros for compositional '
-                    'metrics. This is ignored for other metrics.'),
-    'alpha': 'The alpha value used with the generalized UniFrac metric.',
     'variance_adjusted': ('Perform variance adjustment based on Chang et al. '
                           'BMC Bioinformatics (2011) for phylogenetic '
                           'diversity metrics.'),
+    'alpha': ('The alpha value used with the generalized UniFrac metric.'),
 }
 
 plugin.methods.register_function(
@@ -362,11 +373,16 @@ plugin.methods.register_function(
     },
     parameter_descriptions=_beta_metric_parameter_descriptions,
     output_descriptions={
-        'distance_matrices': 'One distance matrix per iteration.',
+        'distance_matrices': ('One beta diversity distance matrix per '
+                              'iteration, each containing distances between '
+                              'all pairs of samples and computed from '
+                              'resampled feature tables.'),
     },
     name='Compute beta diversity for resampled feature tables.',
-    description=('Compute the selected beta diversity metric independently '
-                 'for each resampling iteration.'),
+    description=('Given resampled feature tables as input, this action '
+                 'computes the specified beta diversity metric on each '
+                 'table. The resulting matrices can be used, for example, '
+                 'to explore the variance across iterations of resampling.'),
 )
 
 plugin.pipelines.register_function(
@@ -385,7 +401,7 @@ plugin.pipelines.register_function(
     },
     outputs={'average_distance_matrix': DistanceMatrix},
     input_descriptions={
-        'table': 'A feature table or a bundle of resampled feature tables.',
+        'table': 'The input feature table or bundle of resampled tables.',
         'phylogeny': _phylogeny_description,
     },
     parameter_descriptions={
@@ -403,11 +419,16 @@ plugin.pipelines.register_function(
     },
     name='Perform resampled beta diversity, '
          'returning average distance matrix.',
-    description=('Compute and average beta diversity distance matrices '
-                 'across resampling iterations. For a single input feature '
-                 'table, provide `sampling_depth`, `n`, and `replacement` to '
-                 'generate the resampled tables. A resampled input supplies '
-                 'the iterations directly.'),
+    description=('Given a single feature table as input, this action '
+                 'resamples the feature table `n` times to a total frequency '
+                 'of `sampling_depth` per sample. This requires '
+                 '`sampling_depth`, `n`, and `replacement`. A bundle of '
+                 'resampled feature tables supplies the iterations directly. '
+                 'The action computes the specified beta diversity metric '
+                 'on each table. The resulting distance matrices are then '
+                 'averaged using the method specified by `average_method`, '
+                 'and the resulting average beta diversity distance matrix '
+                 'is returned.'),
     examples={
         'Bootstrapped Bray-Curtis.': _beta_bootstrap_example,
         'Rarefaction-based Bray-Curtis.': _beta_rarefaction_example
@@ -457,7 +478,7 @@ plugin.pipelines.register_function(
         'random_seed': _random_seed_description
     },
     output_descriptions={
-        'resampled_tables': 'Feature tables indexed by resampling iteration.',
+        'resampled_tables': _resampled_tables_description,
         'alpha_diversities': 'Average alpha diversity vector for each metric.',
         'distance_matrices': ('Average beta diversity distance matrix for '
                               'each metric.'),
@@ -506,17 +527,19 @@ _kmer_parameter_descriptions = {
     'tfidf': 'If True, kmers will be scored using TF-IDF and output '
              'frequencies will be weighted by scores. If False, kmers are '
              'counted without TF-IDF scores.',
-    'max_df': 'Ignore kmers found in more sequences than the threshold. '
-              'A float specifies a proportion and an integer specifies a '
-              'count.',
-    'min_df': 'Ignore kmers found in fewer sequences than the threshold. '
-              'A float specifies a proportion and an integer specifies a '
-              'count.',
-    'max_features': 'If supplied, keep at most this many kmers, ranked by '
-                    'frequency.',
-    'norm': 'Normalization applied to TF-IDF vectors. With l2, the sum of '
-            'squared elements is 1. With l1, the sum of absolute values '
-            'is 1. Applies only when tfidf=True.',
+    'max_df': 'Ignore kmers that have a frequency strictly higher than '
+              'the given threshold. If float, the parameter represents a '
+              'proportion of sequences, if an integer it represents an '
+              'absolute count.',
+    'min_df': 'Ignore kmers that have a frequency strictly lower than '
+              'the given threshold. If float, the parameter represents a '
+              'proportion of sequences, if an integer it represents an '
+              'absolute count.',
+    'max_features': 'If not None, build a vocabulary that only considers '
+                    'the top max_features ordered by frequency.',
+    'norm': 'Normalization procedure applied to TF-IDF scores. Ignored '
+            'if tfidf=False. l2: Sum of squares of vector elements is 1. '
+            'l1: Sum of absolute values of vector elements is 1.',
 }
 
 plugin.methods.register_function(
@@ -579,7 +602,7 @@ plugin.pipelines.register_function(
                         'sequences': "Input sequences for kmerization."},
     parameter_descriptions={
         **_kmer_parameter_descriptions,
-        'metadata': 'The sample metadata used in generating Emperor plots.',
+        'metadata': 'The sample metadata used in generating the scatter plot.',
         'n': _n_description,
         'sampling_depth': _sampling_depth_description,
         'alpha_average_method': 'Method to use for averaging alpha diversity.',
@@ -587,11 +610,10 @@ plugin.pipelines.register_function(
         'replacement': _replacement_description,
         'pc_dimensions': _pc_dimensions_description,
         'color_by': _color_by_description,
-        'random_seed': _random_seed_description,
     },
     output_descriptions={
-        'resampled_tables': 'Feature tables indexed by resampling iteration.',
-        'kmer_tables': 'Kmer tables indexed by resampling iteration.',
+        'resampled_tables': _resampled_tables_description,
+        'kmer_tables': 'The `n` kmer tables.',
         'alpha_diversities': 'Average alpha diversity vector for each metric.',
         'distance_matrices': ('Average beta diversity distance matrix for '
                               'each metric.'),
@@ -601,9 +623,9 @@ plugin.pipelines.register_function(
     name='Perform resampled "core metrics" analysis on kmerized features.',
     description=('Given a single feature table as input, this action '
                  'resamples the feature table `n` times to a total frequency '
-                 'of `sampling_depth` per sample. For each iteration, it '
-                 'generates a kmer table from the sequences represented in '
-                 'that draw and computes alpha and beta diversity. The '
+                 'of `sampling_depth` per sample. It splits the sequences '
+                 'represented in each draw into kmers and computes common '
+                 'alpha and beta diversity on each resulting kmer table. The '
                  'resulting artifacts are then averaged using the method '
                  'specified by `alpha_average_method` and '
                  '`beta_average_method` parameters. The resulting average '
