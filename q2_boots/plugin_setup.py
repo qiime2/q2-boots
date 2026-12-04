@@ -8,21 +8,22 @@
 
 from qiime2.plugin import (Plugin, Int, Range, Collection, Str, Choices, Bool,
                            Float, Metadata, Visualization, Citations, List)
+from rachis.plugin import ForEach
 
-from q2_types.feature_table import (
-    FeatureTable, Frequency, RelativeFrequency, PresenceAbsence
-)
+from q2_types.feature_table import BIOMV210Format, FeatureTable, Frequency
 from q2_types.feature_data import (
     FeatureData, Sequence, RNASequence, ProteinSequence, LinkedSequence
 )
-from q2_types.sample_data import AlphaDiversity, SampleData
+from q2_types.sample_data import (
+    AlphaDiversity, AlphaDiversityFormat, SampleData,
+)
 
 from q2_types.tree import Phylogeny, Rooted
 
 from q2_diversity_lib.alpha import METRICS as alpha_metrics
 from q2_diversity_lib.beta import METRICS as beta_metrics
-from q2_types.distance_matrix import DistanceMatrix
-from q2_types.ordination import PCoAResults
+from q2_types.distance_matrix import DistanceMatrix, LSMatFormat
+from q2_types.ordination import OrdinationFormat, PCoAResults
 
 import q2_boots
 from q2_boots._examples import (_resample_bootstrap_example,
@@ -34,6 +35,10 @@ from q2_boots._examples import (_resample_bootstrap_example,
                                 _core_metrics_bootstrap_example,
                                 _core_metrics_rarefaction_example,
                                 _kmer_diversity_bootstrap_example)
+from q2_boots._resample import _resample
+from q2_boots._resampled import (
+    Resampled, ResampledBlobFormat, ResampledDirFmt, validate_cell_format,
+)
 
 citations = Citations.load("citations.bib", package='q2_boots')
 
@@ -48,6 +53,49 @@ plugin = Plugin(
                  '(i.e., resampled) diversity analyses, designed to mirror '
                  'the interface of q2-diversity.'),
     citations=[citations['Raspet2025']]
+)
+
+plugin.register_semantic_types(Resampled)
+plugin.register_formats(ResampledDirFmt, ResampledBlobFormat)
+
+plugin.register_artifact_class(
+    Resampled[FeatureTable[Frequency]],
+    ResampledDirFmt,
+    description='Feature tables indexed by resampling iteration.',
+    axes={ForEach['iteration']: ResampledDirFmt[BIOMV210Format]},
+)
+plugin.register_validator(Resampled[FeatureTable[Frequency]])(
+    validate_cell_format(BIOMV210Format),
+)
+
+plugin.register_artifact_class(
+    Resampled[SampleData[AlphaDiversity]],
+    ResampledDirFmt,
+    description='Alpha diversity vectors indexed by resampling iteration.',
+    axes={ForEach['iteration']: ResampledDirFmt[AlphaDiversityFormat]},
+)
+plugin.register_validator(Resampled[SampleData[AlphaDiversity]])(
+    validate_cell_format(AlphaDiversityFormat),
+)
+
+plugin.register_artifact_class(
+    Resampled[DistanceMatrix],
+    ResampledDirFmt,
+    description='Distance matrices indexed by resampling iteration.',
+    axes={ForEach['iteration']: ResampledDirFmt[LSMatFormat]},
+)
+plugin.register_validator(Resampled[DistanceMatrix])(
+    validate_cell_format(LSMatFormat),
+)
+
+plugin.register_artifact_class(
+    Resampled[PCoAResults],
+    ResampledDirFmt,
+    description='PCoA results indexed by resampling iteration.',
+    axes={ForEach['iteration']: ResampledDirFmt[OrdinationFormat]},
+)
+plugin.register_validator(Resampled[PCoAResults])(
+    validate_cell_format(OrdinationFormat),
 )
 
 
@@ -82,6 +130,32 @@ _scatter_plot_description = (
 
 # Resampling
 
+plugin.methods.register_function(
+    function=_resample,
+    inputs={'table': FeatureTable[Frequency]},
+    parameters={
+        'sampling_depth': Int % Range(1, None),
+        'iteration': Int % Range(1, None),
+        'replacement': Bool,
+        'random_seed': Int,
+    },
+    outputs={'resampled_tables': Resampled[FeatureTable[Frequency]]},
+    input_descriptions={
+        'table': 'Feature table with samples filtered to the sampling depth.',
+    },
+    parameter_descriptions={
+        'sampling_depth': _sampling_depth_description,
+        'iteration': _n_description,
+        'replacement': _replacement_description,
+        'random_seed': 'Seed used in random number generation.',
+    },
+    output_descriptions={
+        'resampled_tables': 'One feature table per resampling iteration.',
+    },
+    name='Draw resampled feature tables.',
+    description='Draw one feature table per iteration from a filtered table.',
+)
+
 _resample_inputs = {
     'table': FeatureTable[Frequency]
 }
@@ -92,7 +166,7 @@ _resample_parameters = {
     'random_seed': Int
 }
 _resample_outputs = {
-    'resampled_tables': Collection[FeatureTable[Frequency]]
+    'resampled_tables': Resampled[FeatureTable[Frequency]]
 }
 _resample_input_descriptions = {
     'table': _feature_table_description
@@ -115,7 +189,7 @@ plugin.pipelines.register_function(
     input_descriptions=_resample_input_descriptions,
     parameter_descriptions=_resample_parameter_descriptions,
     output_descriptions=_resample_output_descriptions,
-    name='Resample feature table, returning `n` feature tables.',
+    name='Resample feature table, returning a bundle of `n` feature tables.',
     description=('Resample `table` to `sampling_depth` total observations '
                  'with replacement (i.e., bootstrapping) '
                  'or without replacement (i.e., rarefaction) '
@@ -128,13 +202,20 @@ plugin.pipelines.register_function(
 )
 
 _diversity_inputs = {
-    'table': FeatureTable[Frequency | RelativeFrequency | PresenceAbsence],
+    'table': FeatureTable[Frequency],
     'phylogeny': Phylogeny[Rooted]
 }
 
 _diversity_input_descriptions = {
     'table': _feature_table_description,
     'phylogeny': _phylogeny_description
+}
+
+_resampled_diversity_inputs = _diversity_inputs | {
+    'table': FeatureTable[Frequency] | Resampled[FeatureTable[Frequency]]
+}
+_resampled_diversity_input_descriptions = _diversity_input_descriptions | {
+    'table': 'The input feature table or bundle of resampled tables.'
 }
 
 _alpha_average_parameters = {
@@ -151,7 +232,7 @@ _average_alpha_diversity_description = (
 plugin.methods.register_function(
     function=q2_boots.alpha_average,
     inputs={
-        'data': Collection[SampleData[AlphaDiversity]]
+        'data': Resampled[SampleData[AlphaDiversity]]
     },
     parameters=_alpha_average_parameters,
     outputs={
@@ -166,11 +247,11 @@ plugin.methods.register_function(
     },
     parameter_descriptions=_alpha_average_parameter_descriptions,
     name='Average alpha diversity vectors.',
-    description=('Compute the per-sample average across a collection of alpha '
+    description=('Compute the per-sample average across a bundle of alpha '
                  'diversity vectors computed from the same samples.')
 )
 
-_alpha_collection_parameters = {
+_alpha_resample_parameters = {
     'sampling_depth': Int % Range(1, None),
     'metric': Str % Choices(alpha_metrics['NONPHYLO']['IMPL'] |
                             alpha_metrics['NONPHYLO']['UNIMPL'] |
@@ -181,7 +262,7 @@ _alpha_collection_parameters = {
     'random_seed': Int
 }
 
-_alpha_collection_parameter_descriptions = {
+_alpha_resample_parameter_descriptions = {
     'sampling_depth': _sampling_depth_description,
     'metric': 'The alpha diversity metric to be computed.',
     'n': _n_description,
@@ -189,39 +270,43 @@ _alpha_collection_parameter_descriptions = {
     'random_seed': _random_seed_description
 }
 
-plugin.pipelines.register_function(
-    function=q2_boots.alpha_collection,
-    inputs=_diversity_inputs,
-    parameters=_alpha_collection_parameters,
-    outputs={'alpha_diversities': Collection[SampleData[AlphaDiversity]]},
-    input_descriptions=_diversity_input_descriptions,
-    parameter_descriptions=_alpha_collection_parameter_descriptions,
-    output_descriptions={
-        'alpha_diversities': ('`n` alpha diversity vectors, each containing '
-                              'per-sample alpha diversity scores for the same '
-                              'samples.'),
+plugin.methods.register_function(
+    function=q2_boots.alpha_resampled,
+    inputs={
+        'table': Resampled[FeatureTable[Frequency]],
+        'phylogeny': Phylogeny[Rooted],
     },
-    name='Perform resampled alpha diversity, returning `n` result vectors.',
-    description=('Given a single feature table as input, '
-                 'this action resamples the feature table `n` times '
-                 'to a total frequency of `sampling depth` per sample, '
-                 'and then computes the specified alpha diversity metric '
-                 'on each resulting `table`. '
-                 'The resulting artifacts can be used, for example, '
-                 'to explore the variance across `n` iterations of resampling.'
-                 )
+    parameters={'metric': _alpha_resample_parameters['metric']},
+    outputs={'alpha_diversities': Resampled[SampleData[AlphaDiversity]]},
+    input_descriptions={
+        'table': 'Feature tables indexed by resampling iteration.',
+        'phylogeny': _phylogeny_description,
+    },
+    parameter_descriptions={
+        'metric': _alpha_resample_parameter_descriptions['metric'],
+    },
+    output_descriptions={
+        'alpha_diversities': ('One alpha diversity vector per iteration, each '
+                              'containing per-sample alpha diversity scores '
+                              'for the same samples.'),
+    },
+    name='Compute alpha diversity for resampled feature tables.',
+    description=('Given resampled feature tables as input, this action '
+                 'computes the specified alpha diversity metric on each '
+                 'table. The resulting vectors can be used, for example, '
+                 'to explore the variance across iterations of resampling.'),
 )
 
-_alpha_parameters = _alpha_collection_parameters | _alpha_average_parameters
-_alpha_parameter_descriptions = (_alpha_collection_parameter_descriptions |
+_alpha_parameters = _alpha_resample_parameters | _alpha_average_parameters
+_alpha_parameter_descriptions = (_alpha_resample_parameter_descriptions |
                                  _alpha_average_parameter_descriptions)
 
 plugin.pipelines.register_function(
     function=q2_boots.alpha,
-    inputs=_diversity_inputs,
+    inputs=_resampled_diversity_inputs,
     parameters=_alpha_parameters,
     outputs={'average_alpha_diversity': SampleData[AlphaDiversity]},
-    input_descriptions=_diversity_input_descriptions,
+    input_descriptions=_resampled_diversity_input_descriptions,
     parameter_descriptions=_alpha_parameter_descriptions,
     output_descriptions={
         'average_alpha_diversity': _average_alpha_diversity_description,
@@ -229,11 +314,14 @@ plugin.pipelines.register_function(
     name='Perform resampled alpha diversity, returning average result vector.',
     description=('Given a single feature table as input, this action '
                  'resamples the feature table `n` times to a total frequency '
-                 'of `sampling depth` per sample, and then computes the '
-                 'specified alpha diversity metric on each resulting `table`. '
-                 'The resulting artifacts are then averaged using the method '
-                 'specified by `average_method`, and the resulting average '
-                 'per-sample alpha diversities are returned.'),
+                 'of `sampling_depth` per sample. This requires '
+                 '`sampling_depth`, `n`, and `replacement`. A bundle of '
+                 'resampled feature tables supplies the iterations directly. '
+                 'The action computes the specified alpha diversity metric '
+                 'on each table. The resulting vectors are then averaged '
+                 'using the method specified by `average_method`, and the '
+                 'resulting average per-sample alpha diversities are '
+                 'returned.'),
     examples={
         'Bootstrapped observed features.': _alpha_bootstrap_example,
         'Rarefaction-based observed features.': _alpha_rarefaction_example
@@ -253,23 +341,23 @@ _beta_average_parameter_descriptions = {
 plugin.methods.register_function(
     function=q2_boots.beta_average,
     inputs={
-        'data': Collection[DistanceMatrix],
+        'data': Resampled[DistanceMatrix],
     },
     parameters=_beta_average_parameters,
     outputs={'average_distance_matrix': DistanceMatrix},
     input_descriptions={
-        'data': 'Distance matrices to be average.'
+        'data': 'Distance matrices to be averaged.'
     },
     output_descriptions={
         'average_distance_matrix': 'The average distance matrix.',
     },
     parameter_descriptions=_beta_average_parameter_descriptions,
     name='Average beta diversity distance matrices.',
-    description=('Compute the average distance matrix across a collection of '
+    description=('Compute the average distance matrix across a bundle of '
                  'distance matrices.')
 )
 
-_beta_collection_parameters = {
+_beta_resample_parameters = {
                 'metric': Str % Choices(beta_metrics['NONPHYLO']['IMPL'] |
                                         beta_metrics['NONPHYLO']['UNIMPL'] |
                                         beta_metrics['PHYLO']['IMPL'] |
@@ -284,7 +372,7 @@ _beta_collection_parameters = {
                 'random_seed': Int
 }
 
-_beta_collection_parameter_descriptions = {
+_beta_resample_parameter_descriptions = {
     'metric': 'The beta diversity metric to be computed.',
     'pseudocount': ('A pseudocount to handle zeros for compositional '
                     'metrics.  This is ignored for other metrics.'),
@@ -303,43 +391,50 @@ _beta_collection_parameter_descriptions = {
     'random_seed': _random_seed_description
 }
 
-
-plugin.pipelines.register_function(
-    function=q2_boots.beta_collection,
-    inputs=_diversity_inputs,
-    parameters=_beta_collection_parameters,
-    outputs={'distance_matrices': Collection[DistanceMatrix]},
-    input_descriptions=_diversity_input_descriptions,
-    output_descriptions={
-        'distance_matrices': ('`n` beta diversity distance matrices, each '
-                              'containing distances between all pairs of '
-                              'samples and computed from resampled feature '
-                              'tables.')
-    },
-    parameter_descriptions=_beta_collection_parameter_descriptions,
-    name='Perform resampled beta diversity, returning `n` distance matrices.',
-    description=('Given a single feature table as input, this action '
-                 'resamples the feature table `n` times to a total frequency '
-                 'of `sampling depth` per sample, and then computes the '
-                 'specified beta diversity metric on each resulting `table`. '
-                 'The resulting artifacts can be used, for example, to '
-                 'explore the variance across `n` iterations of resampling.'),
-    examples={
-        'Bootstrapped Bray-Curtis.': _beta_bootstrap_example,
-        'Rarefaction-based Bray-Curtis.': _beta_rarefaction_example
-    }
+_beta_metric_parameter_names = (
+    'metric', 'pseudocount', 'bypass_tips', 'variance_adjusted', 'alpha'
 )
 
-_beta_parameters = _beta_collection_parameters | _beta_average_parameters
-_beta_parameter_descriptions = (_beta_collection_parameter_descriptions |
+plugin.methods.register_function(
+    function=q2_boots.beta_resampled,
+    inputs={
+        'table': Resampled[FeatureTable[Frequency]],
+        'phylogeny': Phylogeny[Rooted],
+    },
+    parameters={name: _beta_resample_parameters[name]
+                for name in _beta_metric_parameter_names},
+    outputs={'distance_matrices': Resampled[DistanceMatrix]},
+    input_descriptions={
+        'table': 'Feature tables indexed by resampling iteration.',
+        'phylogeny': _phylogeny_description,
+    },
+    output_descriptions={
+        'distance_matrices': ('One beta diversity distance matrix per '
+                              'iteration, each containing distances between '
+                              'all pairs of samples and computed from '
+                              'resampled feature tables.'),
+    },
+    parameter_descriptions={
+        name: _beta_resample_parameter_descriptions[name]
+        for name in _beta_metric_parameter_names
+    },
+    name='Compute beta diversity for resampled feature tables.',
+    description=('Given resampled feature tables as input, this action '
+                 'computes the specified beta diversity metric on each '
+                 'table. The resulting matrices can be used, for example, '
+                 'to explore the variance across iterations of resampling.'),
+)
+
+_beta_parameters = _beta_resample_parameters | _beta_average_parameters
+_beta_parameter_descriptions = (_beta_resample_parameter_descriptions |
                                 _beta_average_parameter_descriptions)
 
 plugin.pipelines.register_function(
     function=q2_boots.beta,
-    inputs=_diversity_inputs,
+    inputs=_resampled_diversity_inputs,
     parameters=_beta_parameters,
     outputs=[('average_distance_matrix', DistanceMatrix)],
-    input_descriptions=_diversity_input_descriptions,
+    input_descriptions=_resampled_diversity_input_descriptions,
     parameter_descriptions=_beta_parameter_descriptions,
     output_descriptions={
         'average_distance_matrix': 'The average distance matrix.'},
@@ -347,11 +442,18 @@ plugin.pipelines.register_function(
          'returning average distance matrix.',
     description=('Given a single feature table as input, this action '
                  'resamples the feature table `n` times to a total frequency '
-                 'of `sampling depth` per sample, and then computes the '
-                 'specified beta diversity metric on each resulting `table`. '
-                 'The resulting artifacts are then averaged using the method '
-                 'specified by `average_method`, and the resulting average '
-                 'beta diversity distance matrix is returned.')
+                 'of `sampling_depth` per sample. This requires '
+                 '`sampling_depth`, `n`, and `replacement`. A bundle of '
+                 'resampled feature tables supplies the iterations directly. '
+                 'The action computes the specified beta diversity metric '
+                 'on each table. The resulting distance matrices are then '
+                 'averaged using the method specified by `average_method`, '
+                 'and the resulting average beta diversity distance matrix '
+                 'is returned.'),
+    examples={
+        'Bootstrapped Bray-Curtis.': _beta_bootstrap_example,
+        'Rarefaction-based Bray-Curtis.': _beta_rarefaction_example
+    }
 )
 
 plugin.pipelines.register_function(
@@ -371,7 +473,7 @@ plugin.pipelines.register_function(
         'random_seed': Int
     },
     outputs=[
-        ('resampled_tables', Collection[FeatureTable[Frequency]]),
+        ('resampled_tables', Resampled[FeatureTable[Frequency]]),
         ('alpha_diversities', Collection[SampleData[AlphaDiversity]]),
         ('distance_matrices', Collection[DistanceMatrix]),
         ('pcoas', Collection[PCoAResults]),
@@ -421,11 +523,59 @@ plugin.pipelines.register_function(
     }
 )
 
+plugin.methods.register_function(
+    function=q2_boots.resample_kmers,
+    inputs={
+        'sequences': FeatureData[Sequence | RNASequence | ProteinSequence
+                                 | LinkedSequence],
+        'table': Resampled[FeatureTable[Frequency]],
+    },
+    parameters={
+        'kmer_size': Int,
+        'tfidf': Bool,
+        'max_df': Float % Range(0, 1, inclusive_start=True,
+                                inclusive_end=True) | Int,
+        'min_df': Float % Range(0, 1, inclusive_start=True,
+                                inclusive_end=False) | Int,
+        'max_features': Int,
+        'norm': Str % Choices(['None', 'l1', 'l2']),
+    },
+    outputs={'kmer_tables': Resampled[FeatureTable[Frequency]]},
+    input_descriptions={
+        'sequences': 'Input sequences for kmerization.',
+        'table': 'Feature tables indexed by resampling iteration.',
+    },
+    parameter_descriptions={
+        'kmer_size': 'Length of kmers to generate.',
+        'tfidf': 'If True, kmers will be scored using TF-IDF and output '
+                 'frequencies will be weighted by scores. If False, kmers are '
+                 'counted without TF-IDF scores.',
+        'max_df': 'Ignore kmers that have a frequency strictly higher than '
+                  'the given threshold. If float, the parameter represents a '
+                  'proportion of sequences, if an integer it represents an '
+                  'absolute count.',
+        'min_df': 'Ignore kmers that have a frequency strictly lower than '
+                  'the given threshold. If float, the parameter represents a '
+                  'proportion of sequences, if an integer it represents an '
+                  'absolute count.',
+        'max_features': 'If not None, build a vocabulary that only considers '
+                        'the top max_features ordered by frequency.',
+        'norm': 'Normalization procedure applied to TF-IDF scores. Ignored '
+                'if tfidf=False. l2: Sum of squares of vector elements is 1. '
+                'l1: Sum of absolute values of vector elements is 1.',
+    },
+    output_descriptions={
+        'kmer_tables': 'One kmer table per resampling iteration.',
+    },
+    name='Generate kmers for resampled feature tables.',
+    description=('Fit the kmer vocabulary and compute kmer frequencies '
+                 'independently for each resampling iteration.'),
+    citations=[citations['Bokulich2024']],
+)
+
 plugin.pipelines.register_function(
     function=q2_boots.kmer_diversity,
-    inputs={'table': FeatureTable[Frequency |
-                                  RelativeFrequency |
-                                  PresenceAbsence],
+    inputs={'table': FeatureTable[Frequency],
             'sequences': FeatureData[Sequence |
                                      RNASequence |
                                      ProteinSequence |
@@ -458,8 +608,8 @@ plugin.pipelines.register_function(
         'random_seed': Int
     },
     outputs=[
-        ('resampled_tables', Collection[FeatureTable[Frequency]]),
-        ('kmer_tables', Collection[FeatureTable[Frequency]]),
+        ('resampled_tables', Resampled[FeatureTable[Frequency]]),
+        ('kmer_tables', Resampled[FeatureTable[Frequency]]),
         ('alpha_diversities', Collection[SampleData[AlphaDiversity]]),
         ('distance_matrices', Collection[DistanceMatrix]),
         ('pcoas', Collection[PCoAResults]),
@@ -468,7 +618,7 @@ plugin.pipelines.register_function(
     input_descriptions={'table': _feature_table_description,
                         'sequences': "Input sequences for kmerization."},
     parameter_descriptions={
-        'metadata': 'The sample metadata used in generating Emperor plots.',
+        'metadata': 'The sample metadata used in generating the scatter plot.',
         'n': _n_description,
         'sampling_depth': _sampling_depth_description,
         'alpha_average_method': 'Method to use for averaging alpha diversity.',
@@ -487,8 +637,7 @@ plugin.pipelines.register_function(
                   'proportion of sequences, if an integer it represents an '
                   'absolute count.',
         'max_features': 'If not None, build a vocabulary that only considers '
-                        'the top max_features ordered by frequency (or TF-IDF '
-                        'score).',
+                        'the top max_features ordered by frequency.',
         'norm': 'Normalization procedure applied to TF-IDF scores. Ignored '
                 'if tfidf=False. l2: Sum of squares of vector elements is 1. '
                 'l1: Sum of absolute values of vector elements is 1.',
@@ -507,9 +656,9 @@ plugin.pipelines.register_function(
     name='Perform resampled "core metrics" analysis on kmerized features.',
     description=('Given a single feature table as input, this action '
                  'resamples the feature table `n` times to a total frequency '
-                 'of `sampling depth` per sample. It then splits all input '
-                 'sequences into kmers, and computes common alpha '
-                 'and beta diversity on each resulting kmer table. The '
+                 'of `sampling_depth` per sample. It splits the sequences '
+                 'represented in each draw into kmers and computes common '
+                 'alpha and beta diversity on each resulting kmer table. The '
                  'resulting artifacts are then averaged using the method '
                  'specified by `alpha_average_method` and '
                  '`beta_average_method` parameters. The resulting average '

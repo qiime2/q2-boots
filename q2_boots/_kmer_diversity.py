@@ -6,16 +6,36 @@
 # The full license is in the file LICENSE, distributed with this software.
 # ----------------------------------------------------------------------------
 
+from typing import Annotated
+
+import biom
 import numpy as np
+import pandas as pd
 from skbio import OrdinationResults
 
 from rachis import Artifact, Visualization, Metadata
-from rachis.plugin import IContext, CaptureHolder, get_np_random_seed
+from rachis.plugin import ForEach, IContext, CaptureHolder, get_np_random_seed
 
-from q2_boots._alpha import (_validate_alpha_metric, _get_alpha_metric_action,
-                             _alpha_collection_from_tables)
-from q2_boots._beta import (_validate_beta_metric, _get_beta_metric_action,
-                            _beta_collection_from_tables)
+from q2_kmerizer._methods import seqs_to_kmers
+
+from q2_boots._alpha import _validate_alpha_metric
+from q2_boots._beta import _validate_beta_metric
+
+
+def resample_kmers(
+    sequences: pd.Series,
+    table: Annotated[pd.DataFrame, ForEach['iteration']],
+    kmer_size: int = 16,
+    tfidf: bool = False,
+    max_df: float | int = 1.0,
+    min_df: float | int = 1,
+    max_features: int | None = None,
+    norm: str = 'None',
+) -> Annotated[biom.Table, ForEach['iteration']]:
+    return seqs_to_kmers(
+        sequences, table, kmer_size=kmer_size, tfidf=tfidf, max_df=max_df,
+        min_df=min_df, max_features=max_features, norm=norm,
+    )
 
 
 def kmer_diversity(ctx: IContext,
@@ -41,14 +61,14 @@ def kmer_diversity(ctx: IContext,
                    beta_metrics: list[str] = ['braycurtis', 'jaccard'],
                    random_seed: CaptureHolder[int] = None) -> \
         tuple[
-            dict[str, Artifact], dict[str, Artifact], dict[str, Artifact],
+            Artifact, Artifact, dict[str, Artifact],
             dict[str, Artifact], dict[str, Artifact], Visualization
         ]:
     random_int = CaptureHolder.get_or_set(random_seed, get_np_random_seed)
     resample_action = ctx.get_action('boots', 'resample')
-    kmerize_action = ctx.get_action('kmerizer', 'seqs_to_kmers')
-    alpha_average_action = ctx.get_action('boots', 'alpha_average')
-    beta_average_action = ctx.get_action('boots', 'beta_average')
+    resample_kmers_action = ctx.get_action('boots', 'resample_kmers')
+    alpha_action = ctx.get_action('boots', 'alpha')
+    beta_action = ctx.get_action('boots', 'beta')
     pcoa_action = ctx.get_action('diversity', 'pcoa')
     scatter_action = ctx.get_action('vizard', 'scatterplot_2d')
 
@@ -62,33 +82,29 @@ def kmer_diversity(ctx: IContext,
                                         n=n,
                                         replacement=replacement,
                                         random_seed=random_int)
-    kmer_tables = {}
-    for key, resampled_table in resampled_tables.items():
-        kmer_table, = kmerize_action(
-            sequences, resampled_table, kmer_size, tfidf, max_df, min_df,
-            max_features, norm)
-        kmer_tables[key] = kmer_table
+    kmer_tables, = resample_kmers_action(
+        sequences, resampled_tables, kmer_size=kmer_size, tfidf=tfidf,
+        max_df=max_df, min_df=min_df, max_features=max_features, norm=norm,
+    )
 
     alpha_vectors = {}
     for alpha_metric in alpha_metrics:
-        alpha_metric_action = _get_alpha_metric_action(
-            ctx, alpha_metric, phylogeny=None)
-        alpha_collection = _alpha_collection_from_tables(
-            kmer_tables, alpha_metric_action)
-        avg_alpha_vector, = alpha_average_action(
-            alpha_collection, alpha_average_method)
+        avg_alpha_vector, = alpha_action(
+            kmer_tables, metric=alpha_metric,
+            average_method=alpha_average_method,
+        )
         alpha_vectors[alpha_metric] = avg_alpha_vector
-        metadata = avg_alpha_vector.view(Metadata).merge(metadata)
 
     beta_dms = {}
     for beta_metric in beta_metrics:
-        beta_metric_action = _get_beta_metric_action(
-            ctx, beta_metric, phylogeny=None)
-        beta_collection = _beta_collection_from_tables(
-            kmer_tables, beta_metric_action)
-        avg_beta_dm, = beta_average_action(
-            beta_collection, beta_average_method)
+        avg_beta_dm, = beta_action(
+            kmer_tables, metric=beta_metric,
+            average_method=beta_average_method,
+        )
         beta_dms[beta_metric] = avg_beta_dm
+
+    for avg_alpha_vector in alpha_vectors.values():
+        metadata = avg_alpha_vector.view(Metadata).merge(metadata)
 
     pcoas = {}
     for key, dm in beta_dms.items():
