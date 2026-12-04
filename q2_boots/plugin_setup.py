@@ -156,26 +156,39 @@ plugin.methods.register_function(
     description='Draw one feature table per iteration from a filtered table.',
 )
 
+_resample_inputs = {
+    'table': FeatureTable[Frequency]
+}
+_resample_parameters = {
+    'sampling_depth': Int % Range(1, None),
+    'n': Int % Range(1, None),
+    'replacement': Bool,
+    'random_seed': Int
+}
+_resample_outputs = {
+    'resampled_tables': Resampled[FeatureTable[Frequency]]
+}
+_resample_input_descriptions = {
+    'table': _feature_table_description
+}
+_resample_parameter_descriptions = {
+    'sampling_depth': _sampling_depth_description,
+    'n': _n_description,
+    'replacement': _replacement_description,
+    'random_seed': _random_seed_description
+}
+_resample_output_descriptions = {
+    'resampled_tables': _resampled_tables_description
+}
+
 plugin.pipelines.register_function(
     function=q2_boots.resample,
-    inputs={'table': FeatureTable[Frequency]},
-    parameters={
-        'sampling_depth': Int % Range(1, None),
-        'n': Int % Range(1, None),
-        'replacement': Bool,
-        'random_seed': Int,
-    },
-    outputs={'resampled_tables': Resampled[FeatureTable[Frequency]]},
-    input_descriptions={'table': _feature_table_description},
-    parameter_descriptions={
-        'sampling_depth': _sampling_depth_description,
-        'n': _n_description,
-        'replacement': _replacement_description,
-        'random_seed': _random_seed_description,
-    },
-    output_descriptions={
-        'resampled_tables': _resampled_tables_description,
-    },
+    inputs=_resample_inputs,
+    parameters=_resample_parameters,
+    outputs=_resample_outputs,
+    input_descriptions=_resample_input_descriptions,
+    parameter_descriptions=_resample_parameter_descriptions,
+    output_descriptions=_resample_output_descriptions,
     name='Resample feature table, returning a bundle of `n` feature tables.',
     description=('Resample `table` to `sampling_depth` total observations '
                  'with replacement (i.e., bootstrapping) '
@@ -187,6 +200,23 @@ plugin.pipelines.register_function(
         'Generate 10 rarefied tables.': _resample_rarefaction_example
     }
 )
+
+_diversity_inputs = {
+    'table': FeatureTable[Frequency],
+    'phylogeny': Phylogeny[Rooted]
+}
+
+_diversity_input_descriptions = {
+    'table': _feature_table_description,
+    'phylogeny': _phylogeny_description
+}
+
+_resampled_diversity_inputs = _diversity_inputs | {
+    'table': FeatureTable[Frequency] | Resampled[FeatureTable[Frequency]]
+}
+_resampled_diversity_input_descriptions = _diversity_input_descriptions | {
+    'table': 'The input feature table or bundle of resampled tables.'
+}
 
 _alpha_average_parameters = {
     'average_method': Str % Choices('mean', 'median')
@@ -202,7 +232,7 @@ _average_alpha_diversity_description = (
 plugin.methods.register_function(
     function=q2_boots.alpha_average,
     inputs={
-        'data': Resampled[SampleData[AlphaDiversity]],
+        'data': Resampled[SampleData[AlphaDiversity]]
     },
     parameters=_alpha_average_parameters,
     outputs={
@@ -221,10 +251,24 @@ plugin.methods.register_function(
                  'diversity vectors computed from the same samples.')
 )
 
-_alpha_metric = Str % Choices(
-    alpha_metrics['NONPHYLO']['IMPL'] | alpha_metrics['NONPHYLO']['UNIMPL'] |
-    alpha_metrics['PHYLO']['IMPL'] | alpha_metrics['PHYLO']['UNIMPL']
-)
+_alpha_resample_parameters = {
+    'sampling_depth': Int % Range(1, None),
+    'metric': Str % Choices(alpha_metrics['NONPHYLO']['IMPL'] |
+                            alpha_metrics['NONPHYLO']['UNIMPL'] |
+                            alpha_metrics['PHYLO']['IMPL'] |
+                            alpha_metrics['PHYLO']['UNIMPL']),
+    'n': Int % Range(1, None),
+    'replacement': Bool,
+    'random_seed': Int
+}
+
+_alpha_resample_parameter_descriptions = {
+    'sampling_depth': _sampling_depth_description,
+    'metric': 'The alpha diversity metric to be computed.',
+    'n': _n_description,
+    'replacement': _replacement_description,
+    'random_seed': _random_seed_description
+}
 
 plugin.methods.register_function(
     function=q2_boots.alpha_resampled,
@@ -232,14 +276,14 @@ plugin.methods.register_function(
         'table': Resampled[FeatureTable[Frequency]],
         'phylogeny': Phylogeny[Rooted],
     },
-    parameters={'metric': _alpha_metric},
+    parameters={'metric': _alpha_resample_parameters['metric']},
     outputs={'alpha_diversities': Resampled[SampleData[AlphaDiversity]]},
     input_descriptions={
         'table': 'Feature tables indexed by resampling iteration.',
         'phylogeny': _phylogeny_description,
     },
     parameter_descriptions={
-        'metric': 'The alpha diversity metric to be computed.',
+        'metric': _alpha_resample_parameter_descriptions['metric'],
     },
     output_descriptions={
         'alpha_diversities': ('One alpha diversity vector per iteration, each '
@@ -253,35 +297,17 @@ plugin.methods.register_function(
                  'to explore the variance across iterations of resampling.'),
 )
 
+_alpha_parameters = _alpha_resample_parameters | _alpha_average_parameters
+_alpha_parameter_descriptions = (_alpha_resample_parameter_descriptions |
+                                 _alpha_average_parameter_descriptions)
+
 plugin.pipelines.register_function(
     function=q2_boots.alpha,
-    inputs={
-        'table': FeatureTable[Frequency] | Resampled[FeatureTable[Frequency]],
-        'phylogeny': Phylogeny[Rooted],
-    },
-    parameters={
-        'metric': _alpha_metric,
-        'sampling_depth': Int % Range(1, None),
-        'n': Int % Range(1, None),
-        'replacement': Bool,
-        'average_method': _alpha_average_parameters['average_method'],
-        'random_seed': Int,
-    },
+    inputs=_resampled_diversity_inputs,
+    parameters=_alpha_parameters,
     outputs={'average_alpha_diversity': SampleData[AlphaDiversity]},
-    input_descriptions={
-        'table': 'The input feature table or bundle of resampled tables.',
-        'phylogeny': _phylogeny_description,
-    },
-    parameter_descriptions={
-        'metric': 'The alpha diversity metric to be computed.',
-        'sampling_depth': _sampling_depth_description,
-        'n': _n_description,
-        'replacement': _replacement_description,
-        'average_method': _alpha_average_parameter_descriptions[
-            'average_method'
-        ],
-        'random_seed': _random_seed_description,
-    },
+    input_descriptions=_resampled_diversity_input_descriptions,
+    parameter_descriptions=_alpha_parameter_descriptions,
     output_descriptions={
         'average_alpha_diversity': _average_alpha_diversity_description,
     },
@@ -331,23 +357,28 @@ plugin.methods.register_function(
                  'distance matrices.')
 )
 
-_beta_metric = Str % Choices(
-    beta_metrics['NONPHYLO']['IMPL'] | beta_metrics['NONPHYLO']['UNIMPL'] |
-    beta_metrics['PHYLO']['IMPL'] | beta_metrics['PHYLO']['UNIMPL']
-)
-
-_beta_metric_parameters = {
-    'metric': _beta_metric,
-    'bypass_tips': Bool,
-    'pseudocount': Int % Range(1, None),
-    'alpha': Float % Range(0, 1, inclusive_end=True),
-    'variance_adjusted': Bool,
+_beta_resample_parameters = {
+                'metric': Str % Choices(beta_metrics['NONPHYLO']['IMPL'] |
+                                        beta_metrics['NONPHYLO']['UNIMPL'] |
+                                        beta_metrics['PHYLO']['IMPL'] |
+                                        beta_metrics['PHYLO']['UNIMPL']),
+                'pseudocount': Int % Range(1, None),
+                'replacement': Bool,
+                'n': Int % Range(1, None),
+                'sampling_depth': Int % Range(1, None),
+                'bypass_tips': Bool,
+                'variance_adjusted': Bool,
+                'alpha': Float % Range(0, 1, inclusive_end=True),
+                'random_seed': Int
 }
 
-_beta_metric_parameter_descriptions = {
+_beta_resample_parameter_descriptions = {
     'metric': 'The beta diversity metric to be computed.',
     'pseudocount': ('A pseudocount to handle zeros for compositional '
                     'metrics.  This is ignored for other metrics.'),
+    'replacement': _replacement_description,
+    'n': _n_description,
+    'sampling_depth': _sampling_depth_description,
     'bypass_tips': ('Ignore tips of tree in phylogenetic diversity '
                     'calculations, trading specificity for reduced compute '
                     'time. This has the effect of collapsing the phylogeny, '
@@ -357,7 +388,12 @@ _beta_metric_parameter_descriptions = {
                           'BMC Bioinformatics (2011) for phylogenetic '
                           'diversity metrics.'),
     'alpha': ('The alpha value used with the generalized UniFrac metric.'),
+    'random_seed': _random_seed_description
 }
+
+_beta_metric_parameter_names = (
+    'metric', 'pseudocount', 'bypass_tips', 'variance_adjusted', 'alpha'
+)
 
 plugin.methods.register_function(
     function=q2_boots.beta_resampled,
@@ -365,18 +401,22 @@ plugin.methods.register_function(
         'table': Resampled[FeatureTable[Frequency]],
         'phylogeny': Phylogeny[Rooted],
     },
-    parameters=_beta_metric_parameters,
+    parameters={name: _beta_resample_parameters[name]
+                for name in _beta_metric_parameter_names},
     outputs={'distance_matrices': Resampled[DistanceMatrix]},
     input_descriptions={
         'table': 'Feature tables indexed by resampling iteration.',
         'phylogeny': _phylogeny_description,
     },
-    parameter_descriptions=_beta_metric_parameter_descriptions,
     output_descriptions={
         'distance_matrices': ('One beta diversity distance matrix per '
                               'iteration, each containing distances between '
                               'all pairs of samples and computed from '
                               'resampled feature tables.'),
+    },
+    parameter_descriptions={
+        name: _beta_resample_parameter_descriptions[name]
+        for name in _beta_metric_parameter_names
     },
     name='Compute beta diversity for resampled feature tables.',
     description=('Given resampled feature tables as input, this action '
@@ -385,38 +425,19 @@ plugin.methods.register_function(
                  'to explore the variance across iterations of resampling.'),
 )
 
+_beta_parameters = _beta_resample_parameters | _beta_average_parameters
+_beta_parameter_descriptions = (_beta_resample_parameter_descriptions |
+                                _beta_average_parameter_descriptions)
+
 plugin.pipelines.register_function(
     function=q2_boots.beta,
-    inputs={
-        'table': FeatureTable[Frequency] | Resampled[FeatureTable[Frequency]],
-        'phylogeny': Phylogeny[Rooted],
-    },
-    parameters={
-        **_beta_metric_parameters,
-        'sampling_depth': Int % Range(1, None),
-        'n': Int % Range(1, None),
-        'replacement': Bool,
-        'average_method': _beta_average_parameters['average_method'],
-        'random_seed': Int,
-    },
-    outputs={'average_distance_matrix': DistanceMatrix},
-    input_descriptions={
-        'table': 'The input feature table or bundle of resampled tables.',
-        'phylogeny': _phylogeny_description,
-    },
-    parameter_descriptions={
-        **_beta_metric_parameter_descriptions,
-        'sampling_depth': _sampling_depth_description,
-        'n': _n_description,
-        'replacement': _replacement_description,
-        'average_method': _beta_average_parameter_descriptions[
-            'average_method'
-        ],
-        'random_seed': _random_seed_description,
-    },
+    inputs=_resampled_diversity_inputs,
+    parameters=_beta_parameters,
+    outputs=[('average_distance_matrix', DistanceMatrix)],
+    input_descriptions=_resampled_diversity_input_descriptions,
+    parameter_descriptions=_beta_parameter_descriptions,
     output_descriptions={
-        'average_distance_matrix': 'The average distance matrix.',
-    },
+        'average_distance_matrix': 'The average distance matrix.'},
     name='Perform resampled beta diversity, '
          'returning average distance matrix.',
     description=('Given a single feature table as input, this action '
@@ -437,10 +458,7 @@ plugin.pipelines.register_function(
 
 plugin.pipelines.register_function(
     function=q2_boots.core_metrics,
-    inputs={
-        'table': FeatureTable[Frequency],
-        'phylogeny': Phylogeny[Rooted],
-    },
+    inputs=_diversity_inputs,
     parameters={
         'metadata': Metadata,
         'n': Int % Range(1, None),
@@ -462,10 +480,7 @@ plugin.pipelines.register_function(
         ('emperor_plots', Collection[Visualization]),
         ('scatter_plot', Visualization),
     ],
-    input_descriptions={
-        'table': _feature_table_description,
-        'phylogeny': _phylogeny_description,
-    },
+    input_descriptions=_diversity_input_descriptions,
     parameter_descriptions={
         'metadata': 'The sample metadata used in generating Emperor plots.',
         'n': _n_description,
@@ -508,53 +523,47 @@ plugin.pipelines.register_function(
     }
 )
 
-_kmer_sequences = FeatureData[Sequence | RNASequence | ProteinSequence |
-                              LinkedSequence]
-
-_kmer_parameters = {
-    'kmer_size': Int,
-    'tfidf': Bool,
-    'max_df': Float % Range(0, 1, inclusive_start=True,
-                            inclusive_end=True) | Int,
-    'min_df': Float % Range(0, 1, inclusive_start=True,
-                            inclusive_end=False) | Int,
-    'max_features': Int,
-    'norm': Str % Choices(['None', 'l1', 'l2']),
-}
-
-_kmer_parameter_descriptions = {
-    'kmer_size': 'Length of kmers to generate.',
-    'tfidf': 'If True, kmers will be scored using TF-IDF and output '
-             'frequencies will be weighted by scores. If False, kmers are '
-             'counted without TF-IDF scores.',
-    'max_df': 'Ignore kmers that have a frequency strictly higher than '
-              'the given threshold. If float, the parameter represents a '
-              'proportion of sequences, if an integer it represents an '
-              'absolute count.',
-    'min_df': 'Ignore kmers that have a frequency strictly lower than '
-              'the given threshold. If float, the parameter represents a '
-              'proportion of sequences, if an integer it represents an '
-              'absolute count.',
-    'max_features': 'If not None, build a vocabulary that only considers '
-                    'the top max_features ordered by frequency.',
-    'norm': 'Normalization procedure applied to TF-IDF scores. Ignored '
-            'if tfidf=False. l2: Sum of squares of vector elements is 1. '
-            'l1: Sum of absolute values of vector elements is 1.',
-}
-
 plugin.methods.register_function(
     function=q2_boots.resample_kmers,
     inputs={
-        'sequences': _kmer_sequences,
+        'sequences': FeatureData[Sequence | RNASequence | ProteinSequence
+                                 | LinkedSequence],
         'table': Resampled[FeatureTable[Frequency]],
     },
-    parameters=_kmer_parameters,
+    parameters={
+        'kmer_size': Int,
+        'tfidf': Bool,
+        'max_df': Float % Range(0, 1, inclusive_start=True,
+                                inclusive_end=True) | Int,
+        'min_df': Float % Range(0, 1, inclusive_start=True,
+                                inclusive_end=False) | Int,
+        'max_features': Int,
+        'norm': Str % Choices(['None', 'l1', 'l2']),
+    },
     outputs={'kmer_tables': Resampled[FeatureTable[Frequency]]},
     input_descriptions={
         'sequences': 'Input sequences for kmerization.',
         'table': 'Feature tables indexed by resampling iteration.',
     },
-    parameter_descriptions=_kmer_parameter_descriptions,
+    parameter_descriptions={
+        'kmer_size': 'Length of kmers to generate.',
+        'tfidf': 'If True, kmers will be scored using TF-IDF and output '
+                 'frequencies will be weighted by scores. If False, kmers are '
+                 'counted without TF-IDF scores.',
+        'max_df': 'Ignore kmers that have a frequency strictly higher than '
+                  'the given threshold. If float, the parameter represents a '
+                  'proportion of sequences, if an integer it represents an '
+                  'absolute count.',
+        'min_df': 'Ignore kmers that have a frequency strictly lower than '
+                  'the given threshold. If float, the parameter represents a '
+                  'proportion of sequences, if an integer it represents an '
+                  'absolute count.',
+        'max_features': 'If not None, build a vocabulary that only considers '
+                        'the top max_features ordered by frequency.',
+        'norm': 'Normalization procedure applied to TF-IDF scores. Ignored '
+                'if tfidf=False. l2: Sum of squares of vector elements is 1. '
+                'l1: Sum of absolute values of vector elements is 1.',
+    },
     output_descriptions={
         'kmer_tables': 'One kmer table per resampling iteration.',
     },
@@ -566,12 +575,12 @@ plugin.methods.register_function(
 
 plugin.pipelines.register_function(
     function=q2_boots.kmer_diversity,
-    inputs={
-        'table': FeatureTable[Frequency],
-        'sequences': _kmer_sequences,
-    },
+    inputs={'table': FeatureTable[Frequency],
+            'sequences': FeatureData[Sequence |
+                                     RNASequence |
+                                     ProteinSequence |
+                                     LinkedSequence]},
     parameters={
-        **_kmer_parameters,
         'metadata': Metadata,
         'n': Int % Range(1, None),
         'sampling_depth': Int % Range(1, None),
@@ -586,6 +595,14 @@ plugin.pipelines.register_function(
                                              'non-metric-median',
                                              'medoid'),
         'replacement': Bool,
+        'kmer_size': Int,
+        'tfidf': Bool,
+        'max_df': Float % Range(0, 1, inclusive_start=True,
+                                inclusive_end=True) | Int,
+        'min_df': Float % Range(0, 1, inclusive_start=True,
+                                inclusive_end=False) | Int,
+        'max_features': Int,
+        'norm': Str % Choices(['None', 'l1', 'l2']),
         'pc_dimensions': Int,
         'color_by': Str,
         'random_seed': Int
@@ -601,15 +618,31 @@ plugin.pipelines.register_function(
     input_descriptions={'table': _feature_table_description,
                         'sequences': "Input sequences for kmerization."},
     parameter_descriptions={
-        **_kmer_parameter_descriptions,
         'metadata': 'The sample metadata used in generating the scatter plot.',
         'n': _n_description,
         'sampling_depth': _sampling_depth_description,
         'alpha_average_method': 'Method to use for averaging alpha diversity.',
         'beta_average_method': 'Method to use for averaging beta diversity.',
         'replacement': _replacement_description,
+        'kmer_size': 'Length of kmers to generate.',
+        'tfidf': 'If True, kmers will be scored using TF-IDF and output '
+                 'frequencies will be weighted by scores. If False, kmers are '
+                 'counted without TF-IDF scores.',
+        'max_df': 'Ignore kmers that have a frequency strictly higher than '
+                  'the given threshold. If float, the parameter represents a '
+                  'proportion of sequences, if an integer it represents an '
+                  'absolute count.',
+        'min_df': 'Ignore kmers that have a frequency strictly lower than '
+                  'the given threshold. If float, the parameter represents a '
+                  'proportion of sequences, if an integer it represents an '
+                  'absolute count.',
+        'max_features': 'If not None, build a vocabulary that only considers '
+                        'the top max_features ordered by frequency.',
+        'norm': 'Normalization procedure applied to TF-IDF scores. Ignored '
+                'if tfidf=False. l2: Sum of squares of vector elements is 1. '
+                'l1: Sum of absolute values of vector elements is 1.',
         'pc_dimensions': _pc_dimensions_description,
-        'color_by': _color_by_description,
+        'color_by': _color_by_description
     },
     output_descriptions={
         'resampled_tables': _resampled_tables_description,
