@@ -13,28 +13,22 @@ import qiime2
 from qiime2.plugin.testing import TestPluginBase
 
 
-def _table_collection_equality(tables1, tables2):
-    # Determine if two Collections of tables contain the same tables or not
-    tables1 = [table.view(pd.DataFrame) for table in tables1.values()]
-    tables2 = [table.view(pd.DataFrame) for table in tables2.values()]
-
-    for table1, table2 in zip(tables1, tables2):
-        if not table1.equals(table2):
-            return False
-
-    return True
+def _table_views(tables):
+    for coord in tables.coords('iteration'):
+        yield tables.view(pd.DataFrame, **coord)
 
 
-def _table_list_contains_different_tables(tables):
-    # Determine if all tables in a collection of tables are identical or not
-    tables = [table.view(pd.DataFrame) for table in tables.values()]
+def _resampled_tables_equal(tables1, tables2):
+    return (tuple(tables1.coords('iteration'))
+            == tuple(tables2.coords('iteration'))
+            and all(table1.equals(table2) for table1, table2 in
+                    zip(_table_views(tables1), _table_views(tables2))))
 
-    for i in range(len(tables)):
-        for j in range(i + 1, len(tables)):
-            if not tables[i].equals(tables[j]):
-                return True
 
-    return False
+def _contains_different_tables(tables):
+    views = _table_views(tables)
+    first = next(views)
+    return any(not first.equals(table) for table in views)
 
 
 class ResampleTests(TestPluginBase):
@@ -85,13 +79,17 @@ class ResampleTests(TestPluginBase):
                                              sampling_depth=1,
                                              n=4,
                                              replacement=True)
-        self.assertEqual(len(obs_tables), 4)
+        self.assertEqual(str(obs_tables.type),
+                         'Resampled[FeatureTable[Frequency]]')
+        self.assertEqual([coord.iteration for coord in
+                          obs_tables.coords('iteration')], [0, 1, 2, 3])
 
         obs_tables, = self.resample_pipeline(table=self.table_artifact1,
                                              sampling_depth=1,
                                              n=2,
                                              replacement=True)
-        self.assertEqual(len(obs_tables), 2)
+        self.assertEqual([coord.iteration for coord in
+                          obs_tables.coords('iteration')], [0, 1])
 
     def test_w_replacement(self):
         obs_tables, = self.resample_pipeline(table=self.table_artifact3,
@@ -104,8 +102,7 @@ class ResampleTests(TestPluginBase):
         # seeing a table with only one feature in 25 resample tables is ~1e-8,
         # so rare intermittent failure of this test is possible
         fewer_than_two_unique_features_ever_observed = False
-        for obs_table in obs_tables.values():
-            obs_table = obs_table.view(pd.DataFrame)
+        for obs_table in _table_views(obs_tables):
             if len(obs_table.columns) < 2:
                 fewer_than_two_unique_features_ever_observed = True
         self.assertTrue(fewer_than_two_unique_features_ever_observed)
@@ -119,8 +116,7 @@ class ResampleTests(TestPluginBase):
         # that have one observation each, we should never observe a resampled
         # feature table with only one feature.
         exactly_two_features_always_observed = True
-        for obs_table in obs_tables.values():
-            obs_table = obs_table.view(pd.DataFrame)
+        for obs_table in _table_views(obs_tables):
             if len(obs_table.columns) != 2:
                 exactly_two_features_always_observed = False
         self.assertTrue(exactly_two_features_always_observed)
@@ -142,11 +138,11 @@ class ResampleTests(TestPluginBase):
                                           replacement=True,
                                           random_seed=321)
 
-        self.assertTrue(_table_collection_equality(tables1, tables2))
-        self.assertFalse(_table_collection_equality(tables1, tables3))
+        self.assertTrue(_resampled_tables_equal(tables1, tables2))
+        self.assertFalse(_resampled_tables_equal(tables1, tables3))
 
-        self.assertTrue(_table_list_contains_different_tables(tables1))
-        self.assertTrue(_table_list_contains_different_tables(tables3))
+        self.assertTrue(_contains_different_tables(tables1))
+        self.assertTrue(_contains_different_tables(tables3))
 
     # This test is specifically to reproduce and show the fix for the issue
     # fixed in https://github.com/qiime2/q2-boots/pull/75.
@@ -159,7 +155,7 @@ class ResampleTests(TestPluginBase):
                                         n=1,
                                         replacement=True)
 
-        table = list(output.resampled_tables.values())[0]
+        table = output.resampled_tables
         alias_path = table._archiver.provenance_dir / 'action' / 'action.yaml'
         with open(alias_path, 'r') as alias_fh:
             alias_yaml = yaml.safe_load(alias_fh)
@@ -169,10 +165,8 @@ class ResampleTests(TestPluginBase):
                                 original_uuid / 'action' / 'action.yaml')
         with open(original_action_yaml) as original_fh:
             # This triggers the error indicated in the PR pre fix
-            yaml.safe_load(original_fh)
-
-        # Just show we got here
-        self.assertTrue(True)
+            original_yaml = yaml.safe_load(original_fh)
+        self.assertEqual(original_yaml['action']['action'], '_resample')
 
     # test helper functions
     def _expected_sampling_depth(self, replacement):
@@ -180,8 +174,7 @@ class ResampleTests(TestPluginBase):
                                              sampling_depth=1,
                                              n=4,
                                              replacement=replacement)
-        for obs_table in obs_tables.values():
-            obs_table = obs_table.view(pd.DataFrame)
+        for obs_table in _table_views(obs_tables):
             self.assertEqual(list(obs_table.sum(axis=1)),
                              [1., 1., 1., 1.])
 
@@ -189,8 +182,7 @@ class ResampleTests(TestPluginBase):
                                              sampling_depth=2,
                                              n=3,
                                              replacement=replacement)
-        for obs_table in obs_tables.values():
-            obs_table = obs_table.view(pd.DataFrame)
+        for obs_table in _table_views(obs_tables):
             self.assertEqual(list(obs_table.sum(axis=1)),
                              [2., 2., 2., 2.])
 
@@ -198,13 +190,13 @@ class ResampleTests(TestPluginBase):
                                              sampling_depth=50,
                                              n=2,
                                              replacement=replacement)
-        for obs_table in obs_tables.values():
-            obs_table = obs_table.view(pd.DataFrame)
+        for obs_table in _table_views(obs_tables):
             self.assertEqual(list(obs_table.sum(axis=1)),
                              [50., 50.])
 
     def _resample_filters_sample(self, replacement):
-        with self.assertRaisesRegex(ValueError, "no samples or features"):
+        with self.assertRaisesRegex(
+                ValueError, 'The resulting table is empty'):
             _ = self.resample_pipeline(table=self.table_artifact1,
                                        sampling_depth=6,
                                        n=1,
@@ -214,8 +206,7 @@ class ResampleTests(TestPluginBase):
                                              sampling_depth=5,
                                              n=2,
                                              replacement=replacement)
-        for obs_table in obs_tables.values():
-            obs_table = obs_table.view(pd.DataFrame)
+        for obs_table in _table_views(obs_tables):
             sids = list(obs_table.index)
             self.assertEqual(sids, ['S3'])
 
@@ -223,8 +214,7 @@ class ResampleTests(TestPluginBase):
                                              sampling_depth=2,
                                              n=2,
                                              replacement=replacement)
-        for obs_table in obs_tables.values():
-            obs_table = obs_table.view(pd.DataFrame)
+        for obs_table in _table_views(obs_tables):
             sids = list(obs_table.index)
             self.assertEqual(sids, ['S2', 'S3'])
 
@@ -232,7 +222,6 @@ class ResampleTests(TestPluginBase):
                                              sampling_depth=1,
                                              n=2,
                                              replacement=replacement)
-        for obs_table in obs_tables.values():
-            obs_table = obs_table.view(pd.DataFrame)
+        for obs_table in _table_views(obs_tables):
             sids = list(obs_table.index)
             self.assertEqual(sids, ['S1', 'S2', 'S3'])

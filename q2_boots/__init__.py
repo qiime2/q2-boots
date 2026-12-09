@@ -8,22 +8,25 @@
 # ----------------------------------------------------------------------------
 
 from ._resample import resample
-from ._alpha import alpha, alpha_collection, alpha_average
-from ._beta import beta, beta_collection, beta_average
+from ._formats import Resampled
+from ._alpha import alpha, alpha_average, alpha_resampled
+from ._beta import beta, beta_average, beta_resampled
 from ._core_metrics import core_metrics
-from ._kmer_diversity import kmer_diversity
+from ._kmer_diversity import kmer_diversity, resample_kmers
 
 try:
     from ._version import __version__
 except ModuleNotFoundError:
     __version__ = '0.0.0+notfound'
 
-__all__ = ['resample',
+__all__ = ['Resampled',
+           'resample',
            'alpha_average',
-           'alpha_collection',
+           'alpha_resampled',
            'alpha',
-           'beta_average'
-           'beta_collection',
+           'beta_average',
+           'beta_resampled',
            'beta',
            'core_metrics',
+           'resample_kmers',
            'kmer_diversity']

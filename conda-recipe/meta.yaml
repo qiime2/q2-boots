@@ -21,6 +21,7 @@ requirements:
   - qiime2 >={{ qiime2 }}
   - q2-types >={{ q2_types }}
   - q2-diversity-lib >={{ q2_diversity_lib }}
+  - q2-kmerizer >={{ q2_kmerizer }}
   build:
   - python {{ python }}
   - setuptools

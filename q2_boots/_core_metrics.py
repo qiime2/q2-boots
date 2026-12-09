@@ -12,10 +12,10 @@ import numpy as np
 from rachis import Artifact, Visualization, Metadata
 from rachis.plugin import IContext, CaptureHolder, get_np_random_seed
 
-from q2_boots._alpha import (_validate_alpha_metric, _get_alpha_metric_action,
-                             _alpha_collection_from_tables)
-from q2_boots._beta import (_validate_beta_metric, _get_beta_metric_action,
-                            _beta_collection_from_tables)
+from q2_boots._alpha import (_validate_alpha_metric,
+                             _is_phylogenetic_alpha_metric)
+from q2_boots._beta import (_validate_beta_metric,
+                            _is_phylogenetic_beta_metric)
 
 
 def core_metrics(ctx: IContext,
@@ -31,14 +31,14 @@ def core_metrics(ctx: IContext,
                  color_by: str = None,
                  random_seed: CaptureHolder[int] = None) -> \
         tuple[
-            dict[str, Artifact], dict[str, Artifact], dict[str, Artifact],
+            Artifact, dict[str, Artifact], dict[str, Artifact],
             dict[str, Artifact], dict[str, Visualization], Visualization
         ]:
     random_int = CaptureHolder.get_or_set(random_seed, get_np_random_seed)
     resample_action = ctx.get_action('boots', 'resample')
-    alpha_average_action = ctx.get_action('boots', 'alpha_average')
-    beta_average_action = ctx.get_action('boots', 'beta_average')
     pcoa_action = ctx.get_action('diversity', 'pcoa')
+    alpha_action = ctx.get_action('boots', 'alpha')
+    beta_action = ctx.get_action('boots', 'beta')
     emperor_plot_action = ctx.get_action('emperor', 'plot')
     scatter_action = ctx.get_action('vizard', 'scatterplot_2d')
 
@@ -61,25 +61,25 @@ def core_metrics(ctx: IContext,
                                         random_seed=random_int)
 
     alpha_vectors = {}
-    for alpha_metric in alpha_metrics:
-        alpha_metric_action = _get_alpha_metric_action(
-            ctx, alpha_metric, phylogeny)
-        alpha_collection = _alpha_collection_from_tables(
-            resampled_tables, alpha_metric_action)
-        avg_alpha_vector, = alpha_average_action(
-            alpha_collection, alpha_average_method)
-        alpha_vectors[alpha_metric] = avg_alpha_vector
-        metadata = avg_alpha_vector.view(Metadata).merge(metadata)
+    for metric in alpha_metrics:
+        tree = phylogeny if _is_phylogenetic_alpha_metric(metric) else None
+        avg_alpha_vec, = alpha_action(
+            resampled_tables, metric=metric, phylogeny=tree,
+            average_method=alpha_average_method,
+        )
+        alpha_vectors[metric] = avg_alpha_vec
 
     beta_dms = {}
-    for beta_metric in beta_metrics:
-        beta_metric_action = _get_beta_metric_action(
-            ctx, beta_metric, phylogeny)
-        beta_collection = _beta_collection_from_tables(
-            resampled_tables, beta_metric_action)
-        avg_beta_dm, = beta_average_action(
-            beta_collection, beta_average_method)
-        beta_dms[beta_metric] = avg_beta_dm
+    for metric in beta_metrics:
+        tree = phylogeny if _is_phylogenetic_beta_metric(metric) else None
+        avg_beta_dm, = beta_action(
+            resampled_tables, metric=metric, phylogeny=tree,
+            average_method=beta_average_method,
+        )
+        beta_dms[metric] = avg_beta_dm
+
+    for avg_alpha_vec in alpha_vectors.values():
+        metadata = avg_alpha_vec.view(Metadata).merge(metadata)
 
     pcoas = {}
     emperor_plots = {}
