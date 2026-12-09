@@ -21,7 +21,7 @@ from q2_types.feature_table import BIOMV210Format, FeatureTable, Frequency
 from q2_types.sample_data import AlphaDiversityFormat
 from q2_types.tree import NewickFormat
 
-from ._resampled import ResampledDirFmt
+from ._formats import AlphaDiversityIterationAxis, ResampledDirFmt
 
 
 def alpha_resampled(
@@ -54,9 +54,10 @@ def alpha_average(data: ResampledDirFmt, average_method: str) -> pd.Series:
     else:
         raise KeyError(f"Invalid average method: '{average_method}'. "
                        "Valid choices are 'median' and 'mean'.")
-    data = pd.DataFrame(data.iter_views(pd.Series))
-    result = average(data, axis=0)
-    result.name = data.index[0]
+    axis = AlphaDiversityIterationAxis(data.path, mode='r')
+    vectors = pd.DataFrame(axis[coord].view(pd.Series) for coord in axis)
+    result = average(vectors, axis=0)
+    result.name = vectors.index[0]
     return result
 
 

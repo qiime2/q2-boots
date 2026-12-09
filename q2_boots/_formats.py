@@ -10,33 +10,35 @@ from collections.abc import Iterable, Iterator
 import json
 from pathlib import Path
 import re
-from typing import Generic, TypeVar, get_args, get_origin
+from typing import ClassVar, TypeAlias
 
 from rachis import Coord
 from rachis.plugin import SemanticType, ValidationError, model
+from rachis.plugin.model import BinaryFileFormat, TextFileFormat
 from rachis.sdk import parse_format
 from rachis.util import duplicate
 
-from q2_types.distance_matrix import DistanceMatrix
-from q2_types.feature_table import FeatureTable, Frequency
-from q2_types.ordination import PCoAResults
-from q2_types.sample_data import AlphaDiversity, SampleData
+from q2_types.distance_matrix import DistanceMatrix, LSMatFormat
+from q2_types.feature_table import BIOMV210Format, FeatureTable, Frequency
+from q2_types.ordination import OrdinationFormat, PCoAResults
+from q2_types.sample_data import (
+    AlphaDiversity, AlphaDiversityFormat, SampleData,
+)
 
 
 _FORMAT_FILENAME = 'cell-format.json'
-_ITERATION_PATHSPEC = r'iter_(?:0|[1-9][0-9]*)\.blob'
-_CellFormat = TypeVar('_CellFormat',
-                      bound=model.BinaryFileFormat | model.TextFileFormat)
+_ITERATION_PATHSPEC = r'iter_(0|[1-9][0-9]*)\.blob'
+_CellFormat: TypeAlias = BinaryFileFormat | TextFileFormat
 
 
-class ResampledBlobFormat(model.BinaryFileFormat):
+class ResampledBlobFormat(BinaryFileFormat):
     def _validate_(self, level):
         # ResampledDirFmt validates these bytes using the sidecar.
         pass
 
 
-class ResampledDirFmt(model.DirectoryFormat, Generic[_CellFormat]):
-    file_format: type[_CellFormat] | None = None
+class ResampledDirFmt(model.DirectoryFormat):
+    file_format: ClassVar[type[_CellFormat] | None] = None
 
     format_declaration = model.File(
         _FORMAT_FILENAME, format=ResampledBlobFormat,
@@ -45,35 +47,18 @@ class ResampledDirFmt(model.DirectoryFormat, Generic[_CellFormat]):
         _ITERATION_PATHSPEC, format=ResampledBlobFormat,
     )
 
-    def __init_subclass__(cls, **kwargs):
-        super().__init_subclass__(**kwargs)
-        for base in vars(cls).get('__orig_bases__', ()):
-            if get_origin(base) is ResampledDirFmt:
-                file_format, = get_args(base)
-                if isinstance(file_format, type):
-                    cls.file_format = file_format
-
     def __init__(self, path=None, mode='w'):
         super().__init__(path, mode=mode)
         if mode == 'r' and self.file_format is not None:
-            self.require_cell_format(self.file_format)
+            self._require_cell_format(self.file_format)
 
     @iterations.set_path_maker
     def iteration_path(self, iteration):
-        return self.filename(iteration)
-
-    @staticmethod
-    def filename(iteration):
         if type(iteration) is not int or iteration < 0:
             raise ValueError(f'Invalid iteration coordinate {iteration!r}')
         return f'iter_{iteration}.blob'
 
-    def iteration_files(self):
-        return (path for path in Path(self.path).iterdir()
-                if re.fullmatch(_ITERATION_PATHSPEC, path.name)
-                and path.is_file())
-
-    def read_cell_format(self):
+    def _read_cell_format(self):
         path = Path(self.path) / _FORMAT_FILENAME
         try:
             name = json.loads(path.read_text(encoding='utf-8'))['format']
@@ -89,8 +74,8 @@ class ResampledDirFmt(model.DirectoryFormat, Generic[_CellFormat]):
 
         return file_format
 
-    def require_cell_format(self, expected):
-        actual = self.read_cell_format()
+    def _require_cell_format(self, expected):
+        actual = self._read_cell_format()
         if actual is not expected:
             raise ValidationError(
                 f'{_FORMAT_FILENAME} declares {actual.__name__}, '
@@ -98,36 +83,27 @@ class ResampledDirFmt(model.DirectoryFormat, Generic[_CellFormat]):
             )
 
     def _validate_(self, level):
-        file_format = self.read_cell_format()
-        for path in self.iteration_files():
+        file_format = self._read_cell_format()
+        for coord in self:
+            path = self.iteration_path(**coord)
             file_format(path, mode='r').validate(level)
 
     def __iter__(self) -> Iterator[Coord]:
-        iterations = sorted(
-            int(path.stem.removeprefix('iter_'))
-            for path in self.iteration_files()
-        )
-        return (Coord(iteration=i) for i in iterations)
+        iterations = []
+        for path in Path(self.path).iterdir():
+            match = re.fullmatch(_ITERATION_PATHSPEC, path.name)
+            if match is not None and path.is_file():
+                iterations.append(int(match[1]))
+        return (Coord(iteration=i) for i in sorted(iterations))
 
-    def __getitem__(self, coord: Coord) -> _CellFormat:
-        file_format = self.file_format
-        if file_format is None:
-            raise TypeError('Reading an iteration requires a cell format.')
-        path = Path(self.path) / self.filename(coord.iteration)
+    def _cell_path(self, coord: Coord) -> Path:
+        path = self.iteration_path(**coord)
         if not path.is_file():
             raise KeyError(coord)
-        return file_format(path, mode='r')
-
-    def iter_views(self, view_type):
-        """Read the cells in iteration order as the requested view type."""
-        file_format = self.read_cell_format()
-        root = Path(self.path)
-        for coord in self:
-            path = root / self.filename(coord.iteration)
-            yield file_format(path, mode='r').view(view_type)
+        return path
 
     @classmethod
-    def write(
+    def _write_cells(
         cls, chunks: Iterable[tuple[Coord, _CellFormat]],
     ) -> 'ResampledDirFmt':
         file_format = cls.file_format
@@ -140,9 +116,61 @@ class ResampledDirFmt(model.DirectoryFormat, Generic[_CellFormat]):
             encoding='utf-8',
         )
         for coord, view in chunks:
-            filename = result.filename(coord.iteration)
-            duplicate(view.path, root / filename)
+            path = result.iteration_path(**coord)
+            duplicate(view.path, path)
         return result
+
+
+class BiomIterationAxis(ResampledDirFmt):
+    file_format = BIOMV210Format
+
+    def __getitem__(self, coord: Coord) -> BIOMV210Format:
+        return BIOMV210Format(self._cell_path(coord), mode='r')
+
+    @classmethod
+    def write(
+        cls, chunks: Iterable[tuple[Coord, BIOMV210Format]],
+    ) -> ResampledDirFmt:
+        return super()._write_cells(chunks)
+
+
+class AlphaDiversityIterationAxis(ResampledDirFmt):
+    file_format = AlphaDiversityFormat
+
+    def __getitem__(self, coord: Coord) -> AlphaDiversityFormat:
+        return AlphaDiversityFormat(self._cell_path(coord), mode='r')
+
+    @classmethod
+    def write(
+        cls, chunks: Iterable[tuple[Coord, AlphaDiversityFormat]],
+    ) -> ResampledDirFmt:
+        return super()._write_cells(chunks)
+
+
+class DistanceMatrixIterationAxis(ResampledDirFmt):
+    file_format = LSMatFormat
+
+    def __getitem__(self, coord: Coord) -> LSMatFormat:
+        return LSMatFormat(self._cell_path(coord), mode='r')
+
+    @classmethod
+    def write(
+        cls, chunks: Iterable[tuple[Coord, LSMatFormat]],
+    ) -> ResampledDirFmt:
+        return super()._write_cells(chunks)
+
+
+class PCoAIterationAxis(ResampledDirFmt):
+    file_format = OrdinationFormat
+
+    def __getitem__(self, coord: Coord) -> OrdinationFormat:
+        return OrdinationFormat(self._cell_path(coord), mode='r')
+
+    @classmethod
+    def write(
+        cls, chunks: Iterable[tuple[Coord, OrdinationFormat]],
+    ) -> ResampledDirFmt:
+        return super()._write_cells(chunks)
 
 
 Resampled = SemanticType(
@@ -158,6 +186,6 @@ Resampled = SemanticType(
 
 def validate_cell_format(file_format):
     def validate(data: ResampledDirFmt, level):
-        data.require_cell_format(file_format)
+        data._require_cell_format(file_format)
 
     return validate

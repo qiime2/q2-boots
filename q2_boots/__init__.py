@@ -8,7 +8,7 @@
 # ----------------------------------------------------------------------------
 
 from ._resample import resample
-from ._resampled import Resampled
+from ._formats import Resampled
 from ._alpha import alpha, alpha_average, alpha_resampled
 from ._beta import beta, beta_average, beta_resampled
 from ._core_metrics import core_metrics

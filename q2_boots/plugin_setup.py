@@ -36,7 +36,9 @@ from q2_boots._examples import (_resample_bootstrap_example,
                                 _core_metrics_rarefaction_example,
                                 _kmer_diversity_bootstrap_example)
 from q2_boots._resample import _resample
-from q2_boots._resampled import (
+from q2_boots._formats import (
+    BiomIterationAxis, AlphaDiversityIterationAxis,
+    DistanceMatrixIterationAxis, PCoAIterationAxis,
     Resampled, ResampledBlobFormat, ResampledDirFmt, validate_cell_format,
 )
 
@@ -62,7 +64,7 @@ plugin.register_artifact_class(
     Resampled[FeatureTable[Frequency]],
     ResampledDirFmt,
     description='Feature tables indexed by resampling iteration.',
-    axes={ForEach['iteration']: ResampledDirFmt[BIOMV210Format]},
+    axes={ForEach['iteration']: BiomIterationAxis},
 )
 plugin.register_validator(Resampled[FeatureTable[Frequency]])(
     validate_cell_format(BIOMV210Format),
@@ -72,7 +74,7 @@ plugin.register_artifact_class(
     Resampled[SampleData[AlphaDiversity]],
     ResampledDirFmt,
     description='Alpha diversity vectors indexed by resampling iteration.',
-    axes={ForEach['iteration']: ResampledDirFmt[AlphaDiversityFormat]},
+    axes={ForEach['iteration']: AlphaDiversityIterationAxis},
 )
 plugin.register_validator(Resampled[SampleData[AlphaDiversity]])(
     validate_cell_format(AlphaDiversityFormat),
@@ -82,7 +84,7 @@ plugin.register_artifact_class(
     Resampled[DistanceMatrix],
     ResampledDirFmt,
     description='Distance matrices indexed by resampling iteration.',
-    axes={ForEach['iteration']: ResampledDirFmt[LSMatFormat]},
+    axes={ForEach['iteration']: DistanceMatrixIterationAxis},
 )
 plugin.register_validator(Resampled[DistanceMatrix])(
     validate_cell_format(LSMatFormat),
@@ -92,7 +94,7 @@ plugin.register_artifact_class(
     Resampled[PCoAResults],
     ResampledDirFmt,
     description='PCoA results indexed by resampling iteration.',
-    axes={ForEach['iteration']: ResampledDirFmt[OrdinationFormat]},
+    axes={ForEach['iteration']: PCoAIterationAxis},
 )
 plugin.register_validator(Resampled[PCoAResults])(
     validate_cell_format(OrdinationFormat),

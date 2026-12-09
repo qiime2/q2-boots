@@ -24,7 +24,7 @@ from q2_types.distance_matrix import LSMatFormat
 from q2_types.feature_table import BIOMV210Format, FeatureTable, Frequency
 from q2_types.tree import NewickFormat
 
-from ._resampled import ResampledDirFmt
+from ._formats import DistanceMatrixIterationAxis, ResampledDirFmt
 
 
 _METRIC_MOD_DEFAULTS = {
@@ -69,7 +69,8 @@ def beta_resampled(
 
 def beta_average(data: ResampledDirFmt,
                  average_method: str) -> skbio.DistanceMatrix:
-    matrices = list(data.iter_views(skbio.DistanceMatrix))
+    axis = DistanceMatrixIterationAxis(data.path, mode='r')
+    matrices = [axis[coord].view(skbio.DistanceMatrix) for coord in axis]
     if average_method == 'medoid':
         warnings.warn('The current implementation of medoid may require '
                       'prohibitively large amounts of memory for large data '
