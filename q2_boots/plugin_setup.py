@@ -23,7 +23,7 @@ from q2_types.tree import Phylogeny, Rooted
 from q2_diversity_lib.alpha import METRICS as alpha_metrics
 from q2_diversity_lib.beta import METRICS as beta_metrics
 from q2_types.distance_matrix import DistanceMatrix, LSMatFormat
-from q2_types.ordination import OrdinationFormat, PCoAResults
+from q2_types.ordination import PCoAResults
 
 import q2_boots
 from q2_boots._examples import (_resample_bootstrap_example,
@@ -38,7 +38,7 @@ from q2_boots._examples import (_resample_bootstrap_example,
 from q2_boots._resample import _resample
 from q2_boots._formats import (
     BiomIterationAxis, AlphaDiversityIterationAxis,
-    DistanceMatrixIterationAxis, PCoAIterationAxis,
+    DistanceMatrixIterationAxis,
     Resampled, ResampledBlobFormat, ResampledDirFmt, validate_cell_format,
 )
 
@@ -89,17 +89,6 @@ plugin.register_artifact_class(
 plugin.register_validator(Resampled[DistanceMatrix])(
     validate_cell_format(LSMatFormat),
 )
-
-plugin.register_artifact_class(
-    Resampled[PCoAResults],
-    ResampledDirFmt,
-    description='PCoA results indexed by resampling iteration.',
-    axes={ForEach['iteration']: PCoAIterationAxis},
-)
-plugin.register_validator(Resampled[PCoAResults])(
-    validate_cell_format(OrdinationFormat),
-)
-
 
 _feature_table_description = 'The input feature table.'
 _phylogeny_description = (

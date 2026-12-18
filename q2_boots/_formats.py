@@ -20,7 +20,6 @@ from rachis.util import duplicate
 
 from q2_types.distance_matrix import DistanceMatrix, LSMatFormat
 from q2_types.feature_table import BIOMV210Format, FeatureTable, Frequency
-from q2_types.ordination import OrdinationFormat, PCoAResults
 from q2_types.sample_data import (
     AlphaDiversity, AlphaDiversityFormat, SampleData,
 )
@@ -160,26 +159,12 @@ class DistanceMatrixIterationAxis(ResampledDirFmt):
         return super()._write_cells(chunks)
 
 
-class PCoAIterationAxis(ResampledDirFmt):
-    file_format = OrdinationFormat
-
-    def __getitem__(self, coord: Coord) -> OrdinationFormat:
-        return OrdinationFormat(self._cell_path(coord), mode='r')
-
-    @classmethod
-    def write(
-        cls, chunks: Iterable[tuple[Coord, OrdinationFormat]],
-    ) -> ResampledDirFmt:
-        return super()._write_cells(chunks)
-
-
 Resampled = SemanticType(
     'Resampled', field_names='data',
     field_members={'data': (
         FeatureTable[Frequency],
         SampleData[AlphaDiversity],
         DistanceMatrix,
-        PCoAResults,
     )},
 )
 
