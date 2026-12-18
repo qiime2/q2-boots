@@ -6,17 +6,47 @@
 # The full license is in the file LICENSE, distributed with this software.
 # ----------------------------------------------------------------------------
 
-import functools
+from typing import Annotated, Optional
 
+import biom
 import pandas as pd
 
 from rachis import Artifact
-from rachis.plugin import IContext, CaptureHolder, get_np_random_seed
+from rachis.plugin import ForEach, IContext, CaptureHolder, get_np_random_seed
+from rachis.plugin.util import transform
 
+from q2_diversity_lib import alpha as alpha_lib
 from q2_diversity_lib.alpha import METRICS
+from q2_types.feature_table import BIOMV210Format, FeatureTable, Frequency
+from q2_types.sample_data import AlphaDiversityFormat
+from q2_types.tree import NewickFormat
+
+from ._formats import AlphaDiversityIterationAxis, ResampledDirFmt
 
 
-def alpha_average(data: pd.Series, average_method: str) -> pd.Series:
+def alpha_resampled(
+    table: Annotated[BIOMV210Format, ForEach['iteration']],
+    metric: str,
+    phylogeny: Optional[NewickFormat] = None,
+) -> Annotated[AlphaDiversityFormat, ForEach['iteration']]:
+    _validate_alpha_metric(metric, phylogeny)
+
+    if _is_phylogenetic_alpha_metric(metric):
+        func_name = METRICS['NAME_TRANSLATIONS'][metric]
+        alpha_implementation = getattr(alpha_lib, func_name)
+        return alpha_implementation(table, phylogeny)
+
+    counts = table.view(biom.Table)
+    if metric in METRICS['NONPHYLO']['IMPL']:
+        func_name = METRICS['NAME_TRANSLATIONS'][metric]
+        alpha_implementation = getattr(alpha_lib, func_name)
+        vector = alpha_implementation(counts)
+    else:
+        vector = alpha_lib.alpha_passthrough(counts, metric=metric)
+    return transform(vector, to_type=AlphaDiversityFormat)
+
+
+def alpha_average(data: ResampledDirFmt, average_method: str) -> pd.Series:
     if average_method == "median":
         average = pd.DataFrame.median
     elif average_method == "mean":
@@ -24,58 +54,46 @@ def alpha_average(data: pd.Series, average_method: str) -> pd.Series:
     else:
         raise KeyError(f"Invalid average method: '{average_method}'. "
                        "Valid choices are 'median' and 'mean'.")
-    data = pd.DataFrame(data.values())
-    result = average(data, axis=0)
-    result.name = data.index[0]
+    axis = AlphaDiversityIterationAxis(data.path, mode='r')
+    vectors = pd.DataFrame(axis[coord].view(pd.Series) for coord in axis)
+    result = average(vectors, axis=0)
+    result.name = vectors.index[0]
     return result
 
 
-def alpha_collection(ctx: IContext,
-                     table: Artifact,
-                     sampling_depth: int,
-                     metric: str,
-                     n: int,
-                     replacement: bool,
-                     phylogeny: Artifact = None,
-                     random_seed: CaptureHolder[int] = None) -> \
-        tuple[list[Artifact]]:
-    random_int = CaptureHolder.get_or_set(random_seed, get_np_random_seed)
+def alpha(
+    ctx: IContext,
+    table: Artifact,
+    metric: str,
+    sampling_depth: Optional[int] = None,
+    n: Optional[int] = None,
+    replacement: Optional[bool] = None,
+    phylogeny: Artifact = None,
+    average_method: str = 'median',
+    random_seed: CaptureHolder[int] = None,
+) -> Artifact:
     _validate_alpha_metric(metric, phylogeny)
 
-    resample_action = ctx.get_action("boots", "resample")
-    alpha_metric_action = _get_alpha_metric_action(ctx, metric, phylogeny)
+    if table.type <= FeatureTable[Frequency]:
+        if sampling_depth is None or n is None or replacement is None:
+            raise ValueError(
+                'sampling_depth, n, and replacement are required when '
+                'resampling a feature table.'
+            )
+        resample_action = ctx.get_action('boots', 'resample')
+        random_int = CaptureHolder.get_or_set(random_seed, get_np_random_seed)
+        table, = resample_action(
+            table, sampling_depth=sampling_depth, n=n,
+            replacement=replacement, random_seed=random_int,
+        )
+    else:
+        CaptureHolder.set_value(random_seed, None, overwrite=True)
 
-    tables, = resample_action(table=table,
-                              sampling_depth=sampling_depth,
-                              n=n,
-                              replacement=replacement,
-                              random_seed=random_int)
-
-    results = _alpha_collection_from_tables(tables, alpha_metric_action)
-    return results
-
-
-def alpha(ctx: IContext,
-          table: Artifact,
-          sampling_depth: int,
-          metric: str,
-          n: int,
-          replacement: bool,
-          phylogeny: Artifact = None,
-          average_method: str = 'median',
-          random_seed: CaptureHolder[int] = None) -> tuple[Artifact]:
-    random_int = CaptureHolder.get_or_set(random_seed, get_np_random_seed)
-    alpha_collection_action = ctx.get_action("boots", "alpha_collection")
+    alpha_action = ctx.get_action('boots', 'alpha_resampled')
     alpha_average_action = ctx.get_action('boots', 'alpha_average')
-    sample_data, = alpha_collection_action(table=table,
-                                           sampling_depth=sampling_depth,
-                                           phylogeny=phylogeny,
-                                           metric=metric,
-                                           n=n,
-                                           replacement=replacement,
-                                           random_seed=random_int)
+    alphas, = alpha_action(table, metric, phylogeny=phylogeny)
+    result, = alpha_average_action(alphas, average_method)
 
-    result, = alpha_average_action(sample_data, average_method)
     return result
 
 
@@ -84,25 +102,5 @@ def _validate_alpha_metric(metric, phylogeny):
         raise ValueError(f'Metric {metric} requires a phylogenetic tree.')
 
 
-def _get_alpha_metric_action(ctx, metric, phylogeny):
-    if _is_phylogenetic_alpha_metric(metric):
-        alpha_metric_action = ctx.get_action("diversity", "alpha_phylogenetic")
-        alpha_metric_action = functools.partial(alpha_metric_action,
-                                                phylogeny=phylogeny,
-                                                metric=metric)
-    else:
-        alpha_metric_action = ctx.get_action("diversity", "alpha")
-        alpha_metric_action = functools.partial(alpha_metric_action,
-                                                metric=metric)
-    return alpha_metric_action
-
-
 def _is_phylogenetic_alpha_metric(metric):
     return metric in (METRICS['PHYLO']['IMPL'] | METRICS['PHYLO']['UNIMPL'])
-
-
-def _alpha_collection_from_tables(tables, alpha_metric_action):
-    results = []
-    for table in tables.values():
-        results.append(alpha_metric_action(table=table)[0])
-    return results

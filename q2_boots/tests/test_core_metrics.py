@@ -14,6 +14,10 @@ import numpy.testing as npt
 import pandas.testing as pdt
 import skbio
 
+from q2_types.feature_table import FeatureTable, Frequency
+
+from q2_boots import Resampled
+
 
 class CoreMetricsTests(TestPluginBase):
 
@@ -44,13 +48,15 @@ class CoreMetricsTests(TestPluginBase):
                                    metadata=self.metadata,
                                    replacement=False,
                                    n=2)
-        # n tables returned
-        self.assertEqual(len(output[0]), 2)
+        tables = output.resampled_tables
+        self.assertEqual(tables.type, Resampled[FeatureTable[Frequency]])
+        coords = list(tables.coords('iteration'))
+        self.assertEqual(len(coords), 2)
         expected_table = pd.DataFrame(data=[[1.0, 1.0], [0.0, 2.0]],
                                       columns=['F1', 'F2'],
                                       index=['S1', 'S2'])
-        for e in output[0].values():
-            observed_table = e.view(pd.DataFrame)
+        for coord in coords:
+            observed_table = tables.view(pd.DataFrame, **coord)
             pdt.assert_frame_equal(observed_table, expected_table)
 
         # expected alpha vectors returned
@@ -84,8 +90,9 @@ class CoreMetricsTests(TestPluginBase):
                                    metadata=self.metadata,
                                    replacement=True,
                                    n=99)
-        # n tables returned
-        self.assertEqual(len(output[0]), 99)
+        tables = output.resampled_tables
+        coords = list(tables.coords('iteration'))
+        self.assertEqual(len(coords), 99)
         possible_table1 = pd.DataFrame(data=[[1.0, 1.0], [0.0, 2.0]],
                                        columns=['F1', 'F2'],
                                        index=['S1', 'S2'])
@@ -99,8 +106,8 @@ class CoreMetricsTests(TestPluginBase):
         count_possible_table2_observed = 0
         count_possible_table3_observed = 0
         count_other_table_observed = 0
-        for e in output[0].values():
-            observed_table = e.view(pd.DataFrame)
+        for coord in coords:
+            observed_table = tables.view(pd.DataFrame, **coord)
             if observed_table.equals(possible_table1):
                 count_possible_table1_observed += 1
             elif observed_table.equals(possible_table2):
@@ -154,13 +161,14 @@ class CoreMetricsTests(TestPluginBase):
                                    metadata=self.metadata,
                                    replacement=False,
                                    n=10)
-        # n tables returned
-        self.assertEqual(len(output[0]), 10)
+        tables = output.resampled_tables
+        coords = list(tables.coords('iteration'))
+        self.assertEqual(len(coords), 10)
         expected_table = pd.DataFrame(data=[[1.0, 1.0], [0.0, 2.0]],
                                       columns=['F1', 'F2'],
                                       index=['S1', 'S2'])
-        for e in output[0].values():
-            observed_table = e.view(pd.DataFrame)
+        for coord in coords:
+            observed_table = tables.view(pd.DataFrame, **coord)
             pdt.assert_frame_equal(observed_table, expected_table)
 
         # expected alpha vectors returned

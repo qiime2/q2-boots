@@ -13,6 +13,11 @@ import pandas as pd
 import pandas.testing as pdt
 import skbio
 
+from q2_kmerizer._methods import seqs_to_kmers
+from q2_types.feature_table import FeatureTable, Frequency
+
+from q2_boots import Resampled
+
 
 class KmerDiversityTests(TestPluginBase):
 
@@ -53,19 +58,24 @@ class KmerDiversityTests(TestPluginBase):
                                      replacement=False,
                                      n=10)
         # check resampled tables
-        self.assertEqual(len(output[0]), 10)
+        tables = output.resampled_tables
+        self.assertEqual(tables.type, Resampled[FeatureTable[Frequency]])
+        coords = list(tables.coords('iteration'))
+        self.assertEqual(len(coords), 10)
         expected_table = pd.DataFrame(data=[[1.0, 1.0], [0.0, 2.0]],
                                       columns=['F1', 'F2'],
                                       index=['S1', 'S2'])
-        for e in output[0].values():
-            observed_table = e.view(pd.DataFrame)
+        for coord in coords:
+            observed_table = tables.view(pd.DataFrame, **coord)
             pdt.assert_frame_equal(observed_table, expected_table)
 
         # check kmer tables
-        self.assertEqual(len(output[1]), 10)
-        for e in output[1].values():
-            observed_table = e.view(pd.DataFrame)
-            self.assertTrue(observed_table.shape, (2, 90))
+        kmer_tables = output.kmer_tables
+        self.assertEqual(kmer_tables.type, Resampled[FeatureTable[Frequency]])
+        self.assertEqual(list(kmer_tables.coords('iteration')), coords)
+        for coord in coords:
+            observed_table = kmer_tables.view(pd.DataFrame, **coord)
+            self.assertEqual(observed_table.shape, (2, 90))
 
         # expected alpha vectors returned
         skbio_lt_060_alpha_keys = set(
@@ -93,3 +103,24 @@ class KmerDiversityTests(TestPluginBase):
                                expected_jaccard.to_data_frame())
 
         self.assertEqual(output[5].type, Visualization)
+
+    def test_resample_kmers_refits_after_feature_dropout(self):
+        resample = self.plugin.pipelines['resample']
+        tables, = resample(
+            self.table1, sampling_depth=1, n=8, replacement=True,
+            random_seed=123,
+        )
+        options = dict(kmer_size=3, tfidf=True, max_features=8, norm='l2')
+        resample_kmers = self.plugin.methods['resample_kmers']
+        kmer_tables, = resample_kmers(self.sequences1, tables, **options)
+
+        sequences = self.sequences1.view(pd.Series)
+        feature_sets = set()
+        for coord in tables.coords('iteration'):
+            draw = tables.view(pd.DataFrame, **coord)
+            feature_sets.add(tuple(draw.columns))
+            expected = seqs_to_kmers(sequences, draw, **options)
+            observed = kmer_tables.view(pd.DataFrame, **coord)
+            pdt.assert_frame_equal(observed,
+                                   expected.to_dataframe(dense=True).T)
+        self.assertEqual(feature_sets, {('F2',), ('F1', 'F2')})
